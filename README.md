@@ -62,7 +62,7 @@ ruff check . ; ruff format .
 
 ## How this was built
 
-FirstDrop was built by Anup TODO-AUTHOR with Claude Code (Anthropic) as the coding assistant. The
+FirstDrop was built by Anup Darvatkar with Claude Code (Anthropic) as the coding assistant. The
 author defined the product concept, architecture, policy rules, call flows, prompts and acceptance
 criteria (see [SPEC.md](SPEC.md) and [docs/decisions.md](docs/decisions.md)), and reviewed and
 tested all code. Claude Code generated most of the implementation under that direction. Runtime AI:

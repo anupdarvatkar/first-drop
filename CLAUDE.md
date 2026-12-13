@@ -46,5 +46,6 @@ the author to confirm. Don't record it as decided until they do.
 - Keep the README "How this was built" section accurate as the project evolves.
 
 ## Git
+- Never commit directly to `main`. Do each feature/phase on a branch (`feature/phase-N-<short-name>`), push the branch, and merge it into `main` only when the feature is done (acceptance criteria pass), then push `main`.
 - Commit messages per phase: `phase-N: …`. Keep the `Co-Authored-By` trailer.
-- Commit or push only when the author asks.
+- PowerShell 5.1 splits native-command arguments at embedded double quotes: write commit messages to a file and use `git commit -F <file>`.
