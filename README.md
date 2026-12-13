@@ -6,7 +6,7 @@ policy-safe option and tells the courier what to do, all in about a minute.**
 Entry for the Twilio Voice AI Hackathon, Track 1: Voice AI Agent. Built on **Twilio Conversation
 Relay** with Google Gemini.
 
-> **Status:** Phase 0 (scaffold). See [SPEC.md](SPEC.md) for the full design and build phases.
+> **Status:** Phase 1 (single voice agent over Conversation Relay). See [SPEC.md](SPEC.md) for the full design and build phases.
 
 ## How it works
 
@@ -44,6 +44,30 @@ Expose it to Twilio during development (separate terminal):
 
 ```powershell
 ngrok http 8080
+```
+
+### Call it over the phone (local dev)
+
+1. Start ngrok (`ngrok http 8080`) and note the `https://…ngrok-free.app` URL. A free ngrok
+   static domain keeps it the same between runs.
+2. In `.env` (repo root) set at least: `PUBLIC_BASE_URL` (the ngrok URL, no trailing slash),
+   `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `GOOGLE_API_KEY`. Leave `COURIER_VOICE` empty for
+   Twilio's default voice.
+3. Start the server: `uvicorn app.main:app --port 8080` (restart it after changing `.env`).
+4. In the Twilio Console, open your phone number and set **A call comes in** to
+   *Webhook*, `https://<your-ngrok-host>/twiml/courier`, HTTP POST.
+5. Call the number. The server logs one JSON line per event; look for `turn_latency`
+   (per-turn latency), `caller_interrupted` (barge-in) and `ws_signature`.
+
+Webhooks with a missing or wrong `X-Twilio-Signature` get 403, so `PUBLIC_BASE_URL` must match the
+URL Twilio calls exactly.
+
+### Gemini latency benchmark
+
+```powershell
+# from backend/, with the venv active and GOOGLE_API_KEY in .env
+python -m app.bench --list                                   # models your key can use
+python -m app.bench --models gemini-2.5-flash <other-model> --runs 10
 ```
 
 ### Test and lint

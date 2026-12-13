@@ -1,7 +1,8 @@
 """Application settings (SPEC section 15), loaded from env and the repo-root .env file.
 
-Phase 0: every field is optional so the app starts without a filled-in .env.
-Strict validation (e.g. voice/provider allowlist, SPEC 5.3) is added in Phase 1.
+Secrets are optional so the app starts without a filled-in .env; anything that needs them
+fails closed (e.g. Twilio signature checks reject every request without an auth token).
+Voice configuration is validated at startup (SPEC 5.3): see `voice_config_errors`.
 """
 
 from functools import lru_cache
@@ -10,6 +11,17 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# Conversation Relay TTS providers and the voices we have checked against Twilio's voice
+# configuration docs. An invalid provider/voice pair ends the call with error 64101, so
+# anything not listed here is refused at startup. Empty voice = Twilio's default voice.
+# ElevenLabs voice strings may carry model/tuning suffixes (VOICE_ID-MODEL-SPEED_STAB_SIM);
+# only the VOICE_ID part is checked.
+VOICE_ALLOWLIST: dict[str, set[str]] = {
+    "ElevenLabs": {"UgBBYS2sOqTuMpoF3BR0", "21m00Tcm4TlvDq8ikWAM"},
+    "Google": {"en-US-Chirp3-HD-Aoede"},
+    "Amazon": {"Joanna-Neural"},
+}
 
 
 class Settings(BaseSettings):
@@ -28,6 +40,8 @@ class Settings(BaseSettings):
     twilio_twiml_app_sid: str = ""
     google_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
+    # 0 = no thinking (lowest latency); -1 = leave the model's default.
+    gemini_thinking_budget: int = 0
     courier_tts_provider: str = "ElevenLabs"
     courier_voice: str = ""
     recipient_tts_provider: str = "ElevenLabs"
@@ -47,6 +61,41 @@ class Settings(BaseSettings):
     @property
     def allowed_outbound_list(self) -> list[str]:
         return [n.strip() for n in self.allowed_outbound_numbers.split(",") if n.strip()]
+
+    @property
+    def base_url(self) -> str:
+        return self.public_base_url.rstrip("/")
+
+    def public_url(self, path: str, query: str = "") -> str:
+        """Absolute public URL for a path, as Twilio sees it (used for signatures)."""
+        url = f"{self.base_url}{path}"
+        return f"{url}?{query}" if query else url
+
+    @property
+    def ws_relay_url(self) -> str:
+        base = self.base_url
+        if base.startswith("https://"):
+            base = "wss://" + base.removeprefix("https://")
+        elif base.startswith("http://"):
+            base = "ws://" + base.removeprefix("http://")
+        return f"{base}/ws/relay"
+
+    def voice_config_errors(self) -> list[str]:
+        errors = []
+        for leg, provider, voice in (
+            ("courier", self.courier_tts_provider, self.courier_voice),
+            ("recipient", self.recipient_tts_provider, self.recipient_voice),
+        ):
+            allowed = VOICE_ALLOWLIST.get(provider)
+            if allowed is None:
+                errors.append(f"{leg}: unknown TTS provider {provider!r}")
+                continue
+            if not voice:
+                continue
+            voice_id = voice.split("-", 1)[0] if provider == "ElevenLabs" else voice
+            if voice_id not in allowed:
+                errors.append(f"{leg}: voice {voice!r} not in allowlist for {provider}")
+        return errors
 
 
 @lru_cache
