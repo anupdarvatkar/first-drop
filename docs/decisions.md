@@ -93,7 +93,7 @@ Template:
 ## D-008 — Validate the WebSocket handshake signature as well as accountSid
 - **Date:** 2026-12-13
 - **Phase:** 1
-- **Decided by:** PENDING — proposed by Claude Code, awaiting author confirmation
+- **Decided by:** Author, proposed by Claude Code
 - **Context:** SPEC 5.5 validates WebSockets via `setup.accountSid`. Twilio's docs say Conversation Relay also sends `X-Twilio-Signature` on the WebSocket handshake, but don't say which URL is signed.
 - **Options considered:** A) accountSid only / B) accountSid + handshake signature
 - **Decision:** B. `accountSid` is always enforced. The signature is checked against the `wss://` and `https://` forms of the relay URL and the result logged, but not enforced (`ENFORCE_WS_SIGNATURE = False`) until a real call confirms which URL matches.
@@ -103,7 +103,7 @@ Template:
 ## D-009 — Parse webhook bodies with the standard library (no python-multipart)
 - **Date:** 2026-12-13
 - **Phase:** 1
-- **Decided by:** PENDING — proposed by Claude Code, awaiting author confirmation
+- **Decided by:** Author, proposed by Claude Code
 - **Context:** FastAPI's `Form`/`request.form()` needs `python-multipart`, which isn't in SPEC 4.
 - **Options considered:** A) add python-multipart / B) `urllib.parse.parse_qsl` on the raw body
 - **Decision:** B.
@@ -113,7 +113,7 @@ Template:
 ## D-010 — Two small modules beyond the SPEC 13 layout
 - **Date:** 2026-12-13
 - **Phase:** 1
-- **Decided by:** PENDING — proposed by Claude Code, awaiting author confirmation
+- **Decided by:** Author, proposed by Claude Code
 - **Context:** Structured logging and TTS-friendly chunking don't fit an existing module cleanly.
 - **Options considered:** A) fold into `main.py` / `relay/session.py` / B) separate modules
 - **Decision:** B — `app/observability.py` (JSON logs with call context) and `app/relay/chunker.py` (whole-word chunking). Also `app/bench.py` for the Phase 1 benchmark, and `create_app()` in `main.py` so tests can inject settings and a fake LLM.
