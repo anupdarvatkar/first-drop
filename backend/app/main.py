@@ -7,10 +7,36 @@ from fastapi import FastAPI, WebSocket
 
 from app.agents.base import Agent, load_prompt
 from app.config import Settings, get_settings
-from app.llm.gemini import GeminiClient, LLMClient, UnavailableLLM
+from app.llm.gemini import (
+    GeminiClient,
+    LLMClient,
+    UnavailableLLM,
+    describe_backend,
+    make_genai_client,
+)
 from app.observability import configure_logging, log_event
 from app.relay.session import RelaySession
 from app.twilio_routes.twiml import router as twiml_router
+
+
+def _make_llm(settings: Settings) -> LLMClient:
+    """Gemini if configured; otherwise (or if credentials can't be loaded, e.g. no ADC)
+    a stand-in that makes every turn speak the fallback line, so the server still starts."""
+    gemini_error = settings.gemini_config_error()
+    if gemini_error is None:
+        try:
+            client = make_genai_client(settings)
+        except Exception as exc:
+            gemini_error = f"{type(exc).__name__}: {exc}"
+        else:
+            log_event("llm_configured", model=settings.gemini_model, **describe_backend(settings))
+            return GeminiClient(
+                client,
+                model=settings.gemini_model,
+                thinking_budget=settings.gemini_thinking_budget,
+            )
+    log_event("llm_unavailable", reason=gemini_error)
+    return UnavailableLLM()
 
 
 def create_app(settings: Settings | None = None, llm: LLMClient | None = None) -> FastAPI:
@@ -21,15 +47,7 @@ def create_app(settings: Settings | None = None, llm: LLMClient | None = None) -
     configure_logging()
 
     if llm is None:
-        if settings.google_api_key:
-            llm = GeminiClient(
-                api_key=settings.google_api_key,
-                model=settings.gemini_model,
-                thinking_budget=settings.gemini_thinking_budget,
-            )
-        else:
-            log_event("llm_unavailable", reason="GOOGLE_API_KEY not set")
-            llm = UnavailableLLM()
+        llm = _make_llm(settings)
     prompts = {"courier": load_prompt("echo")}  # Phase 1: one echo prompt for every leg
 
     def make_agent(role: str) -> Agent:

@@ -51,8 +51,8 @@ ngrok http 8080
 1. Start ngrok (`ngrok http 8080`) and note the `https://…ngrok-free.app` URL. A free ngrok
    static domain keeps it the same between runs.
 2. In `.env` (repo root) set at least: `PUBLIC_BASE_URL` (the ngrok URL, no trailing slash),
-   `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `GOOGLE_API_KEY`. Leave `COURIER_VOICE` empty for
-   Twilio's default voice.
+   `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and Gemini access (see below). Leave
+   `COURIER_VOICE` empty for Twilio's default voice.
 3. Start the server: `uvicorn app.main:app --port 8080` (restart it after changing `.env`).
 4. In the Twilio Console, open your phone number and set **A call comes in** to
    *Webhook*, `https://<your-ngrok-host>/twiml/courier`, HTTP POST.
@@ -62,11 +62,30 @@ ngrok http 8080
 Webhooks with a missing or wrong `X-Twilio-Signature` get 403, so `PUBLIC_BASE_URL` must match the
 URL Twilio calls exactly.
 
+### Gemini access
+
+Either **Vertex AI** (default for this project) or a **Gemini API key**:
+
+```powershell
+# Vertex AI: sign in once with Application Default Credentials
+gcloud auth application-default login
+gcloud services enable aiplatform.googleapis.com --project <your-project>
+```
+
+Then in `.env`: `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT=<your-project>`,
+`GOOGLE_CLOUD_LOCATION=us-central1`. Your account needs the **Vertex AI User** role. On Cloud Run the
+service account is used instead, so no key is stored anywhere.
+
+Or set `GOOGLE_GENAI_USE_VERTEXAI=false` and `GOOGLE_API_KEY=<key>` to use the Gemini Developer API.
+
+If Gemini isn't configured (or credentials can't be loaded) the server still starts, logs
+`llm_unavailable`, and every turn speaks the fallback line. On success it logs `llm_configured`.
+
 ### Gemini latency benchmark
 
 ```powershell
-# from backend/, with the venv active and GOOGLE_API_KEY in .env
-python -m app.bench --list                                   # models your key can use
+# from backend/, with the venv active and Gemini access set up (above)
+python -m app.bench --list                                   # Gemini models (on Vertex: the catalogue; benchmark to confirm access)
 python -m app.bench --models gemini-2.5-flash <other-model> --runs 10
 ```
 

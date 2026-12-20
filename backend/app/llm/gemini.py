@@ -1,6 +1,7 @@
 """Gemini streaming client via google-genai (SPEC 8.1, D-001).
 
 Automatic function calling is disabled; the tool loop (Phase 2) runs in agents/base.py.
+Auth is Vertex AI with Application Default Credentials or a Gemini API key (D-011).
 """
 
 from collections.abc import AsyncIterator
@@ -9,6 +10,7 @@ from typing import Protocol
 from google import genai
 from google.genai import types
 
+from app.config import Settings
 from app.observability import log_event
 
 FALLBACK_LINE = "Sorry, I'm having trouble right now. Please try again in a moment."
@@ -22,17 +24,43 @@ class LLMClient(Protocol):
     def stream(self, system: str, history: list[types.Content]) -> AsyncIterator[str]: ...
 
 
+def make_genai_client(settings: Settings) -> genai.Client:
+    """Build the google-genai client from settings. Values are passed explicitly, so the
+    SDK's own GOOGLE_* environment lookup never decides which backend we talk to."""
+    error = settings.gemini_config_error()
+    if error:
+        raise ValueError(error)
+    if settings.google_genai_use_vertexai:
+        return genai.Client(
+            vertexai=True,
+            project=settings.google_cloud_project,
+            location=settings.google_cloud_location,
+        )
+    return genai.Client(api_key=settings.google_api_key)
+
+
+def describe_backend(settings: Settings) -> dict[str, str]:
+    """Non-secret description of the Gemini backend, for logs."""
+    if settings.google_genai_use_vertexai:
+        return {
+            "backend": "vertex",
+            "project": settings.google_cloud_project,
+            "location": settings.google_cloud_location,
+        }
+    return {"backend": "gemini-api"}
+
+
 class GeminiClient:
     def __init__(
         self,
-        api_key: str,
+        client: genai.Client,
         model: str,
         thinking_budget: int = 0,
         temperature: float = 0.4,
         max_output_tokens: int = 200,
     ) -> None:
         self.model = model
-        self._client = genai.Client(api_key=api_key)
+        self._client = client
         self._config = types.GenerateContentConfig(
             temperature=temperature,
             max_output_tokens=max_output_tokens,
@@ -64,8 +92,8 @@ class GeminiClient:
 
 
 class UnavailableLLM:
-    """Used when GOOGLE_API_KEY is not set: every turn falls back."""
+    """Used when Gemini is not configured: every turn falls back."""
 
     async def stream(self, system: str, history: list[types.Content]) -> AsyncIterator[str]:
-        raise LLMError("GOOGLE_API_KEY not set")
+        raise LLMError("Gemini is not configured")
         yield ""  # pragma: no cover  (makes this an async generator)

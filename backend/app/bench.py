@@ -17,7 +17,7 @@ from google.genai import types
 
 from app.agents.base import load_prompt
 from app.config import get_settings
-from app.llm.gemini import GeminiClient
+from app.llm.gemini import GeminiClient, describe_backend, make_genai_client
 
 UTTERANCES = [
     "Hi, can you hear me?",
@@ -32,9 +32,10 @@ def _pct(values: list[float], q: float) -> float:
     return ordered[min(len(ordered) - 1, round(q * (len(ordered) - 1)))]
 
 
-async def bench_model(model: str, runs: int, thinking_budget: int) -> dict[str, float]:
-    settings = get_settings()
-    client = GeminiClient(settings.google_api_key, model, thinking_budget=thinking_budget)
+async def bench_model(
+    genai_client: genai.Client, model: str, runs: int, thinking_budget: int
+) -> dict[str, float]:
+    client = GeminiClient(genai_client, model, thinking_budget=thinking_budget)
     system = load_prompt("echo")
     ttft: list[float] = []
     total: list[float] = []
@@ -56,32 +57,43 @@ async def bench_model(model: str, runs: int, thinking_budget: int) -> dict[str, 
     }
 
 
+async def list_models(client: genai.Client, vertex: bool) -> None:
+    # Vertex lists tuned models by default; query_base=True lists Google's publisher models,
+    # which don't report supported_actions, so filter on the name only there.
+    config = types.ListModelsConfig(query_base=True) if vertex else None
+    async for model in await client.aio.models.list(config=config):
+        name = model.name or ""
+        actions = model.supported_actions or []
+        if "gemini" in name and (vertex or "generateContent" in actions):
+            print(name)
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser(description="Benchmark Gemini first-token latency")
-    parser.add_argument("--list", action="store_true", help="list models available to the key")
+    parser.add_argument("--list", action="store_true", help="list Gemini models you can use")
     parser.add_argument("--models", nargs="+", default=[])
     parser.add_argument("--runs", type=int, default=10)
     parser.add_argument("--thinking-budget", type=int, default=None)
     args = parser.parse_args()
     settings = get_settings()
-    if not settings.google_api_key:
-        raise SystemExit("GOOGLE_API_KEY is not set in .env")
+    error = settings.gemini_config_error()
+    if error:
+        raise SystemExit(f"Gemini is not configured in .env: {error}")
+    client = make_genai_client(settings)
+    backend = describe_backend(settings)
 
     if args.list:
-        client = genai.Client(api_key=settings.google_api_key)
-        async for model in await client.aio.models.list():
-            actions = model.supported_actions or []
-            if "generateContent" in actions and "gemini" in (model.name or ""):
-                print(model.name)
+        await list_models(client, vertex=settings.google_genai_use_vertexai)
         return
 
     budget = (
         settings.gemini_thinking_budget if args.thinking_budget is None else args.thinking_budget
     )
-    print(f"runs={args.runs} thinking_budget={budget}")
+    print(" ".join(f"{k}={v}" for k, v in backend.items()), f"runs={args.runs}", end=" ")
+    print(f"thinking_budget={budget}")
     print(f"{'model':40} {'ttft p50':>9} {'ttft p95':>9} {'total p50':>10} {'total p95':>10}")
     for model in args.models:
-        r = await bench_model(model, args.runs, budget)
+        r = await bench_model(client, model, args.runs, budget)
         print(
             f"{model:40} {r['ttft_p50']:9.0f} {r['ttft_p95']:9.0f} "
             f"{r['total_p50']:10.0f} {r['total_p95']:10.0f}"

@@ -73,9 +73,9 @@ Template:
 ## D-006 — Gemini model for live calls
 - **Date:** 2026-12-13
 - **Phase:** 1
-- **Decided by:** PENDING — benchmark not yet run (needs GOOGLE_API_KEY)
+- **Decided by:** PENDING — benchmark not yet run (now on Vertex AI, D-011)
 - **Context:** SPEC 4 defaults to `gemini-2.5-flash` and asks for a benchmark of alternatives in Phase 1.
-- **Options considered:** `gemini-2.5-flash` / newest Flash model available to the key (from `python -m app.bench --list`)
+- **Options considered:** `gemini-2.5-flash` / newest Flash model available to the project (from `python -m app.bench --list`)
 - **Decision:** TBD from `python -m app.bench` results.
 - **Why:** p50 first-token target < 900 ms end to end (SPEC 11).
 - **Consequences:** Sets `GEMINI_MODEL`.
@@ -119,3 +119,13 @@ Template:
 - **Decision:** B — `app/observability.py` (JSON logs with call context) and `app/relay/chunker.py` (whole-word chunking). Also `app/bench.py` for the Phase 1 benchmark, and `create_app()` in `main.py` so tests can inject settings and a fake LLM.
 - **Why:** Small, single-purpose modules (CLAUDE.md conventions); easier to test.
 - **Consequences:** None beyond layout.
+
+## D-011 — Gemini via Vertex AI with ADC (API key kept as an option)
+- **Date:** 2026-12-20
+- **Phase:** 1
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 4/15 assume `GOOGLE_API_KEY` (Gemini Developer API). The author wants to use a Google Cloud project and authenticate with `gcloud`.
+- **Options considered:** A) API key only / B) Vertex only / C) both, selected by `GOOGLE_GENAI_USE_VERTEXAI`
+- **Decision:** C, with Vertex as the author's setup in `us-central1`. New env vars `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` (default `us-central1`). Settings are passed to `genai.Client` explicitly (`make_genai_client`), so the SDK's own environment lookup never picks the backend.
+- **Why:** No long-lived key in `.env`; the Cloud Run service account works without extra setup; billing goes through the GCP project. Same SDK, so no new dependency. `us-central1` is the project's gcloud default and a natural Cloud Run region.
+- **Consequences:** Developers need `gcloud auth application-default login`, the Vertex AI API enabled and the Vertex AI User role. If credentials can't be loaded the server still starts and every turn speaks the fallback line (`llm_unavailable` logged). Model availability and latency vary by region, so the D-006 benchmark runs on Vertex; on Vertex, `python -m app.bench --list` shows Google's publisher catalogue, not what the project can call (`gemini-2.5-flash-lite` is listed but returned 404 in `us-central1` and `global`), so confirm a candidate by benchmarking it.

@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     twilio_api_key_sid: str = ""
     twilio_api_key_secret: str = ""
     twilio_twiml_app_sid: str = ""
+    # Gemini auth (D-011): Vertex AI with Application Default Credentials when
+    # GOOGLE_GENAI_USE_VERTEXAI is true, otherwise the Gemini Developer API with GOOGLE_API_KEY.
+    google_genai_use_vertexai: bool = False
+    google_cloud_project: str = ""
+    google_cloud_location: str = "us-central1"
     google_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
     # 0 = no thinking (lowest latency); -1 = leave the model's default.
@@ -79,6 +84,18 @@ class Settings(BaseSettings):
         elif base.startswith("http://"):
             base = "ws://" + base.removeprefix("http://")
         return f"{base}/ws/relay"
+
+    def gemini_config_error(self) -> str | None:
+        """Why Gemini can't be used with this config, or None if it can."""
+        if self.google_genai_use_vertexai:
+            if not self.google_cloud_project:
+                return "GOOGLE_GENAI_USE_VERTEXAI is true but GOOGLE_CLOUD_PROJECT is not set"
+            if not self.google_cloud_location:
+                return "GOOGLE_GENAI_USE_VERTEXAI is true but GOOGLE_CLOUD_LOCATION is not set"
+            return None
+        if not self.google_api_key:
+            return "set GOOGLE_API_KEY, or GOOGLE_GENAI_USE_VERTEXAI=true with GOOGLE_CLOUD_PROJECT"
+        return None
 
     def voice_config_errors(self) -> list[str]:
         errors = []
