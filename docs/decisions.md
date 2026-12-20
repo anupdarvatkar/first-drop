@@ -71,14 +71,22 @@ Template:
 - **Consequences:** Calls and SMS go only to configured demo numbers or `client:` identities. No payments, card data or ID documents, ever.
 
 ## D-006 — Gemini model for live calls
-- **Date:** 2026-12-13
+- **Date:** 2026-12-20
 - **Phase:** 1
-- **Decided by:** PENDING — benchmark not yet run (now on Vertex AI, D-011)
-- **Context:** SPEC 4 defaults to `gemini-2.5-flash` and asks for a benchmark of alternatives in Phase 1.
-- **Options considered:** `gemini-2.5-flash` / newest Flash model available to the project (from `python -m app.bench --list`)
-- **Decision:** TBD from `python -m app.bench` results.
-- **Why:** p50 first-token target < 900 ms end to end (SPEC 11).
-- **Consequences:** Sets `GEMINI_MODEL`.
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 4 defaults to `gemini-2.5-flash` and asks for a benchmark of alternatives in Phase 1. SPEC 11 targets p50 first token < 900 ms end to end, so the LLM's share must leave room for STT, TTS and network.
+- **Options considered:** `gemini-2.5-flash` / `gemini-3.5-flash` (both on Vertex AI, D-011, thinking budget 0)
+- **Decision:** `gemini-2.5-flash` in `us-central1` (`GEMINI_MODEL` unchanged).
+- **Why:** Lowest and most consistent time to first token. `python -m app.bench --runs 20`, one unmeasured warm-up call per model, echo prompt, project `aiops-503619`, 2026-12-20 (ms):
+
+  | Location | Model | TTFT p50 | TTFT p95 | Total p50 | Total p95 |
+  |---|---|---|---|---|---|
+  | us-central1 | gemini-2.5-flash | 407 | 495 | 590 | 680 |
+  | global | gemini-2.5-flash | 512 | 638 | 579 | 756 |
+  | global | gemini-3.5-flash | 668 | 963 | 799 | 1100 |
+  | us-central1 | gemini-3.5-flash | 404 Not Found (not available to the project in this region) | | | |
+
+- **Consequences:** `GEMINI_MODEL=gemini-2.5-flash`, `GOOGLE_CLOUD_LOCATION=us-central1`. Measured from a developer machine, so production latency (Cloud Run in `us-central1`) needs checking in Phase 5. The benchmark measures speed only: re-benchmark `gemini-3.5-flash` (on `global`) in Phase 2 if tool selection quality is poor. Earlier runs without a warm-up showed p95 of about 2.8 s for whichever model ran first; `app.bench` now makes one unmeasured warm-up call per model.
 
 ## D-007 — Gemini thinking budget 0 on live calls
 - **Date:** 2026-12-13

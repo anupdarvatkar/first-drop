@@ -4,7 +4,8 @@
     python -m app.bench --models gemini-2.5-flash <other-model> --runs 10
 
 Measures time to first token and total time per reply, using the same client settings
-(temperature, token cap, thinking budget) and prompt as live calls.
+(temperature, token cap, thinking budget) and prompt as live calls. Each model gets one
+unmeasured warm-up call first.
 """
 
 import argparse
@@ -37,6 +38,11 @@ async def bench_model(
 ) -> dict[str, float]:
     client = GeminiClient(genai_client, model, thinking_budget=thinking_budget)
     system = load_prompt("echo")
+    # Warm-up call (not measured): connection setup and credential fetch would otherwise
+    # inflate the first sample, and only for whichever model happens to run first.
+    warmup = [types.Content(role="user", parts=[types.Part(text=UTTERANCES[0])])]
+    async for _ in client.stream(system, warmup):
+        pass
     ttft: list[float] = []
     total: list[float] = []
     for i in range(runs):
