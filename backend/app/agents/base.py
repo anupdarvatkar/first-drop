@@ -126,7 +126,7 @@ class Agent:
                 return
             filler = self._filler(calls)
             if filler and not texts:
-                yield filler
+                yield filler.rstrip() + " "  # the next sentence follows straight on
             await self._run_calls(calls)
 
     def _filler(self, calls: list[types.Part]) -> str | None:
