@@ -124,10 +124,11 @@ ruff check . ; ruff format .
 ## How this was built
 
 FirstDrop was built by Anup Darvatkar with Claude Code (Anthropic) as the coding assistant. The
-author defined the product concept, architecture, policy rules, call flows, prompts and acceptance
-criteria (see [SPEC.md](SPEC.md) and [docs/decisions.md](docs/decisions.md)), and reviewed and
-tested all code. Claude Code generated most of the implementation under that direction. Runtime AI:
-Google Gemini (conversation) via Twilio Conversation Relay.
+author defined the product concept, architecture, policy rules (SPEC 7), call flows and acceptance
+criteria (see [SPEC.md](SPEC.md) and [docs/decisions.md](docs/decisions.md)); Claude Code drafted
+the rule code and agent prompts from the SPEC, and the author reviewed and approved them. The author
+reviewed and tested all code. Claude Code generated most of the implementation under that
+direction. Runtime AI: Google Gemini (conversation) via Twilio Conversation Relay.
 
 ## License
 
