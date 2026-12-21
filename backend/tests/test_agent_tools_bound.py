@@ -46,7 +46,7 @@ def _by_name(tools: list) -> dict:
 
 async def test_courier_tools_need_a_stop_first(conn: aiosqlite.Connection) -> None:
     tools = _by_name(courier_tools(CourierCase(_manager(conn))))
-    for name in ("get_allowed_options", "contact_recipient", "get_case_status"):
+    for name in ("get_allowed_options", "get_case_status", "confirm_courier_done"):
         assert "identify_stop first" in (await tools[name]({}))["error"]
 
 
@@ -55,7 +55,10 @@ async def test_identify_stop_accepts_spoken_numbers(conn: aiosqlite.Connection) 
     tools = _by_name(courier_tools(cc))
     result = await tools["identify_stop"]({"driver_id": "seven", "stop_number": "fourteen"})
     assert result["found"] and result["address"] == "Zilverbloemgracht 14, Amsterdam"
-    assert result["next"] == "contact_recipient" and cc.case_id is not None
+    assert cc.case_id is not None
+    # no recipient channel in this test: the server says so instead of failing (D-018)
+    assert result["recipient"].startswith("cannot call the recipient")
+    assert result["state"] == "CONTEXT_LOADED"
     options = await tools["get_allowed_options"]({})
     assert [o["code"] for o in options["options"]] == [
         "NEIGHBOUR",
@@ -145,3 +148,35 @@ def test_recipient_prompt_has_safety_rules() -> None:
     assert "id numbers" in prompt and "passwords" in prompt
     assert "read the choice back" in prompt
     assert "don't read out the recipient's address" in prompt
+
+
+async def test_identify_stop_starts_the_recipient_call(conn: aiosqlite.Connection) -> None:  # D-018
+    started: list[str] = []
+
+    class Channel:
+        async def contact(self, case_id: str, manager: CaseManager) -> None:
+            started.append(case_id)
+            await manager.recipient_unreachable(case_id, "no-answer")
+
+    m = CaseManager(conn, Settings(_env_file=None), Channel(), Timeouts(5, 5, 5, 5), SEED_DAY)
+    cc = CourierCase(m)
+    tools = courier_tools(cc)
+    assert "contact_recipient" not in {t.name for t in tools}
+    result = await _by_name(tools)["identify_stop"]({"driver_id": "7", "stop_number": 14})
+    assert result["state"] == "RECIPIENT_DIALING"
+    assert result["recipient"].startswith("calling now")
+    task = m.live(cc.case_id).channel_task  # type: ignore[arg-type]
+    assert task is not None
+    await task
+    assert started == [cc.case_id]
+    await m.close()
+
+
+async def test_identify_stop_does_not_call_for_preauthorised(conn: aiosqlite.Connection) -> None:
+    m = _manager(conn)
+    cc = CourierCase(m)
+    result = await _by_name(courier_tools(cc))["identify_stop"](
+        {"driver_id": "7", "stop_number": 17}
+    )
+    assert result["instruction"].startswith("Leave it behind the blue garden gate")
+    assert "recipient" not in result

@@ -44,8 +44,7 @@ def said(t: Transcript, who: str) -> list[str]:
 async def test_s1_neighbour_handoff(conn: aiosqlite.Connection) -> None:
     courier = FakeLLM(
         [call("identify_stop", driver_id="seven", stop_number="fourteen")],
-        ["Stop 14, Zilverbloemgracht. ", call("contact_recipient")],
-        ["Calling them now. "],
+        ["Stop 14, Zilverbloemgracht. Calling the recipient now. "],
         ["Leave it with Sam at number 12 and take a photo. "],  # phrases the outcome event
         [call("confirm_courier_done")],
         ["Thanks, bye. "],
@@ -78,10 +77,13 @@ async def test_s1_neighbour_handoff(conn: aiosqlite.Connection) -> None:
     assert record.decided_by == "recipient"
     assert "They've picked up." in said(t, "courier-agent")
     # the outcome event reached the courier agent with the template instruction
-    event_turn = courier.calls[3][-1].parts[0].text  # type: ignore[index]
+    event_turn = courier.calls[2][-1].parts[0].text  # type: ignore[index]
     assert event_turn.startswith("[EVENT] outcome outcome=NEIGHBOUR decided_by=recipient")
     assert "Leave it with Sam at number 12, and take a photo." in event_turn
     # the recipient agent was greeted with the SPEC opening and saw its case state
+    # D-018: the server started the call from identify_stop; the model never called a tool for it
+    identify_result = courier.calls[1][-1].parts[0].function_response.response  # type: ignore[union-attr,index]
+    assert identify_result["recipient"].startswith("calling now")
     assert said(t, "recipient-agent")[0].startswith("Hi, this is FirstDrop calling about your")
     assert '"shop": "Bloom & Co"' in recipient.systems[0]
     transcript = await db.list_transcript(conn, case_id)
@@ -91,8 +93,7 @@ async def test_s1_neighbour_handoff(conn: aiosqlite.Connection) -> None:
 async def test_s2_guardrail_rejects_safe_place_then_redelivery(conn: aiosqlite.Connection) -> None:
     courier = FakeLLM(
         [call("identify_stop", driver_id="7", stop_number=15)],
-        ["Stop 15. Calling the recipient. ", call("contact_recipient")],
-        ["One moment. "],
+        ["Stop 15. Calling the recipient. "],
         ["Keep the parcel on the van, redelivery tomorrow morning. "],
         [call("confirm_courier_done")],
         ["Bye. "],
@@ -136,8 +137,7 @@ async def test_s2_guardrail_rejects_safe_place_then_redelivery(conn: aiosqlite.C
 async def test_s3_no_answer_gets_pickup_point_default(conn: aiosqlite.Connection) -> None:
     courier = FakeLLM(
         [call("identify_stop", driver_id="7", stop_number=16)],
-        ["Stop 16. Calling them. ", call("contact_recipient")],
-        ["One moment. "],
+        ["Stop 16. Calling them. "],
         ["No answer. Keep it, it goes to Kiosk De Zilvermeeuw. "],
         [call("confirm_courier_done")],
         ["Bye. "],
@@ -152,7 +152,7 @@ async def test_s3_no_answer_gets_pickup_point_default(conn: aiosqlite.Connection
     assert record.state == CaseState.CLOSED
     assert record.outcome is not None and record.outcome.code == "PICKUP_POINT"
     assert record.decided_by == "default"
-    event_turn = courier.calls[3][-1].parts[0].text  # type: ignore[index]
+    event_turn = courier.calls[2][-1].parts[0].text  # type: ignore[index]
     assert "They didn't answer." in event_turn and "Kiosk De Zilvermeeuw" in event_turn
 
 
@@ -188,8 +188,7 @@ async def test_s4_preauthorised_safe_place_without_calling(conn: aiosqlite.Conne
 async def test_courier_hangs_up_while_recipient_rings(conn: aiosqlite.Connection) -> None:
     courier = FakeLLM(
         [call("identify_stop", driver_id="7", stop_number=14)],
-        ["Calling them. ", call("contact_recipient")],
-        ["One moment. "],
+        ["Calling them. "],
         ["They hung up. Keep it for redelivery tomorrow. "],  # phrases the outcome event
         ["Okay, bye. "],
     )

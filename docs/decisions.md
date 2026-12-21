@@ -188,3 +188,23 @@ Template:
 - **Decision:** B. `CaseManager.contact_recipient()` runs `RecipientChannel.contact(case_id, manager)` as a background task; the channel reports `recipient_answered()` / `recipient_unreachable()`; choices go through `select_option()` (always `validate_selection`); returning without a choice is NO_ANSWER. Timers (ring, leg, courier wait cap, progress lines) live in the manager and are cancelled on a decision; the leg itself is cancelled only on timeout, courier hang-up or shutdown, so the recipient can still hear a confirmation.
 - **Why:** Same state machine, policy checks and logging in the simulator, the tests and live calls.
 - **Consequences:** Phase 3 adds `TwilioRecipientChannel` (outbound call, status callbacks, machine detection) behind this interface. Courier hang-up currently cancels the recipient leg; finishing it politely and sending the SMS (SPEC 6) comes with the Twilio channel in Phase 3.
+
+## D-017 — Agent tools are bound to the call's case (no `case_id` argument)
+- **Date:** 2026-12-21
+- **Phase:** 2
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 8.2/8.3 list tools such as `get_allowed_options(case_id)` and `select_option(case_id, option_code, params)`.
+- **Options considered:** A) the model passes `case_id` / B) tools are created per call and bound to that call's case
+- **Decision:** B. Courier tools act on the case opened by `identify_stop`; recipient tools are created for one case. No tool takes a `case_id`.
+- **Why:** The model can never read or change another case, and can't get an ID wrong.
+- **Consequences:** Tool signatures differ from SPEC 8.2/8.3 by the missing `case_id`.
+
+## D-018 — The server starts the recipient call from `identify_stop`
+- **Date:** 2026-12-21
+- **Phase:** 2
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** In the first real-Gemini simulator run the courier agent said "I'll call the recipient" without calling `contact_recipient` (S1, S2; S3 only on the next turn). A prompt change fixed it in 1 of 3 runs.
+- **Options considered:** A) prompt wording only / B) start the call in code when `identify_stop` opens a case that policy hasn't already decided
+- **Decision:** B. `identify_stop` calls `CaseManager.contact_recipient()` and reports "calling now" (or why it can't); `contact_recipient` is removed from the courier's tools. `courier.md` step 3 now says to tell the courier and wait; step 5 says to lead with "they didn't answer" when that's the outcome (author-approved prompt changes).
+- **Why:** "The policy engine decides; the LLM only converses": whether to phone the recipient follows from policy, so it shouldn't depend on the model. Saves a model round trip before the call starts.
+- **Consequences:** Deviation from the SPEC 8.2 tool list. After the change, S1–S4 completed end to end with real Gemini (`python -m app.sim --auto`).

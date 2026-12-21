@@ -1,9 +1,10 @@
 """Tool schemas and handlers for the courier and recipient agents (SPEC 8.2, 8.3).
 
-Tools are bound to one call's case: the model never passes a case_id (proposed D-017), so
-it can't reach another case. Every choice goes through CaseManager.select_option, which
-re-validates with the policy engine. Handlers return plain dicts for the model and never
-raise for expected problems: errors come back as {"error": ...}.
+Tools are bound to one call's case: the model never passes a case_id (D-017), so it can't
+reach another case. identify_stop also starts the recipient call when one is needed
+(D-018). Every choice goes through CaseManager.select_option, which re-validates with the
+policy engine. Handlers return plain dicts for the model and never raise for expected
+problems: errors come back as {"error": ...}.
 """
 
 import re
@@ -112,8 +113,15 @@ def courier_tools(cc: CourierCase) -> list[Tool]:
         }
         if live.record.state == CaseState.OUTCOME_DECIDED:
             result["instruction"] = live.instruction  # pre-authorised (S4)
+            return result
+        # D-018: the server, not the model, starts the recipient call.
+        try:
+            await m.contact_recipient(case_id)
+        except CaseError as exc:
+            result["recipient"] = f"cannot call the recipient: {exc}"
         else:
-            result["next"] = "contact_recipient"
+            result["recipient"] = "calling now; the outcome will arrive as an [EVENT] line"
+        result["state"] = live.record.state.value
         return result
 
     async def get_allowed_options(args: dict[str, Any]) -> dict[str, Any]:
@@ -124,10 +132,6 @@ def courier_tools(cc: CourierCase) -> list[Tool]:
             "auto_decision": d.auto_decision.code.value if d.auto_decision else None,
             "default_if_no_answer": d.default_on_no_answer.code.value,
         }
-
-    async def contact_recipient(args: dict[str, Any]) -> dict[str, Any]:
-        await m.contact_recipient(need_case())
-        return {"status": "calling the recipient; outcome will arrive as an [EVENT] line"}
 
     async def get_case_status(args: dict[str, Any]) -> dict[str, Any]:
         case_id = need_case()
@@ -150,7 +154,8 @@ def courier_tools(cc: CourierCase) -> list[Tool]:
         Tool(
             "identify_stop",
             "Look up the courier's stop and open a case. Call as soon as you know the driver "
-            "number and the stop number. Pass both as digits.",
+            "number and the stop number. Pass both as digits. If the recipient needs to be "
+            "asked, this also starts calling them.",
             _schema(
                 {
                     "driver_id": {"type": "string", "description": "driver number, digits"},
@@ -166,13 +171,6 @@ def courier_tools(cc: CourierCase) -> list[Tool]:
             "The delivery options policy allows for this stop's parcel.",
             _schema(),
             guarded(get_allowed_options),
-        ),
-        Tool(
-            "contact_recipient",
-            "Phone the recipient to ask what they want. Only when the case is CONTEXT_LOADED.",
-            _schema(),
-            guarded(contact_recipient),
-            filler="Calling the recipient now.",
         ),
         Tool(
             "get_case_status",
