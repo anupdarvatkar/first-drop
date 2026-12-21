@@ -178,3 +178,13 @@ Template:
 - **Decision:** (1) `RETURN_TO_DEPOT` is never offered to the recipient; it is only the fallback when no other option is possible (e.g. the no-answer default isn't allowed). (2) Only a pre-authorised **safe place** triggers `auto_decision` (S4); no pre-authorised neighbour. (3) Restrictions combine by intersection: an option must be allowed by every rule that applies (R2 + R3 → pickup point or redelivery).
 - **Why:** Keeps the recipient's choices to real delivery outcomes; matches S4 exactly; intersection is the safe reading when two rules restrict the same parcel.
 - **Consequences:** Encoded in `app/policy/rules.py` (author-owned) with unit tests for each case.
+
+## D-016 — Recipient leg behind a `RecipientChannel` interface
+- **Date:** 2026-12-21
+- **Phase:** 2
+- **Decided by:** Author (approved with the Phase 2 plan), proposed by Claude Code
+- **Context:** Phase 2 must run S1–S4 end to end in the text simulator; Phase 3 replaces the simulated recipient with a real outbound call. The orchestrator should not change between the two.
+- **Options considered:** A) build the orchestrator around Twilio calls and fake them in the simulator / B) a small interface the orchestrator calls, with a simulator implementation now and a Twilio one in Phase 3
+- **Decision:** B. `CaseManager.contact_recipient()` runs `RecipientChannel.contact(case_id, manager)` as a background task; the channel reports `recipient_answered()` / `recipient_unreachable()`; choices go through `select_option()` (always `validate_selection`); returning without a choice is NO_ANSWER. Timers (ring, leg, courier wait cap, progress lines) live in the manager and are cancelled on a decision; the leg itself is cancelled only on timeout, courier hang-up or shutdown, so the recipient can still hear a confirmation.
+- **Why:** Same state machine, policy checks and logging in the simulator, the tests and live calls.
+- **Consequences:** Phase 3 adds `TwilioRecipientChannel` (outbound call, status callbacks, machine detection) behind this interface. Courier hang-up currently cancels the recipient leg; finishing it politely and sending the SMS (SPEC 6) comes with the Twilio channel in Phase 3.
