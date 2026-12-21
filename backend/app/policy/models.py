@@ -93,6 +93,13 @@ class PolicyContext(BaseModel):
     redelivery_slots: list[RedeliverySlot] = Field(default_factory=list)
 
 
+class PolicyInput(BaseModel):
+    parcel: Parcel
+    recipient: Recipient
+    stop: Stop
+    context: PolicyContext = Field(default_factory=PolicyContext)
+
+
 class AllowedOption(BaseModel):
     code: OptionCode
     label: str
