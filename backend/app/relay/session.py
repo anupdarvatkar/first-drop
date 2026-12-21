@@ -27,7 +27,7 @@ from app.relay.protocol import (
     TextMessage,
     parse_incoming,
 )
-from app.twilio_routes.security import ENFORCE_WS_SIGNATURE, check_ws_signature
+from app.twilio_routes.security import check_ws_signature
 
 POLICY_VIOLATION = 1008
 
@@ -52,8 +52,7 @@ class RelaySession:
         self._send_lock = asyncio.Lock()
 
     async def run(self) -> None:
-        signature_ok = check_ws_signature(self.ws, self.settings)
-        if ENFORCE_WS_SIGNATURE and not signature_ok:
+        if not check_ws_signature(self.ws, self.settings):
             await self.ws.close(code=POLICY_VIOLATION)
             return
         await self.ws.accept()

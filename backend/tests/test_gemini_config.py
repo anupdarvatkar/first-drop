@@ -108,3 +108,71 @@ def test_configured_app_uses_gemini(fake_client: list[dict[str, Any]]) -> None:
     llm = _make_llm(_settings(google_genai_use_vertexai=True, google_cloud_project="p"))
     assert isinstance(llm, gemini.GeminiClient)
     assert llm.model == "gemini-2.5-flash"
+
+
+class _FakeModels:
+    """Stands in for genai.Client().aio.models: streams one chunk, or fails."""
+
+    def __init__(self, fail: bool) -> None:
+        self.fail = fail
+        self.calls = 0
+
+    async def generate_content_stream(self, **_: Any) -> Any:
+        self.calls += 1
+        if self.fail:
+            raise RuntimeError("503 unavailable")
+
+        async def chunks() -> Any:
+            yield type("Chunk", (), {"text": "Hi"})()
+
+        return chunks()
+
+
+def _gemini_with(models: _FakeModels) -> gemini.GeminiClient:
+    client = type("Client", (), {})()
+    client.aio = type("Aio", (), {"models": models})()
+    return gemini.GeminiClient(client, model="m")
+
+
+@pytest.fixture
+def events(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    recorded: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        gemini, "log_event", lambda event, level=0, **f: recorded.append((event, f))
+    )
+    return recorded
+
+
+async def test_warm_up_logs_success(events: list) -> None:
+    models = _FakeModels(fail=False)
+    await _gemini_with(models).warm_up()
+    assert models.calls == 1
+    warm = [f for e, f in events if e == "llm_warmup"]
+    assert warm[0]["outcome"] == "ok" and warm[0]["ms"] >= 0
+
+
+async def test_warm_up_failure_is_logged_not_raised(events: list) -> None:
+    models = _FakeModels(fail=True)
+    await _gemini_with(models).warm_up()  # must not raise
+    assert models.calls == 2  # stream() retries once
+    assert [f["outcome"] for e, f in events if e == "llm_warmup"] == ["failed"]
+
+
+def test_app_startup_warms_gemini(events: list) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    models = _FakeModels(fail=False)
+    with TestClient(create_app(_settings(), llm=_gemini_with(models))):
+        pass
+    assert models.calls == 1
+
+
+def test_app_startup_skips_warm_up_without_gemini() -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    with TestClient(create_app(_settings(), llm=UnavailableLLM())) as client:
+        assert client.get("/healthz").status_code == 200

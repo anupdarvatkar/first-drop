@@ -57,7 +57,8 @@ ngrok http 8080
 4. In the Twilio Console, open your phone number and set **A call comes in** to
    *Webhook*, `https://<your-ngrok-host>/twiml/courier`, HTTP POST.
 5. Call the number. The server logs one JSON line per event; look for `turn_latency`
-   (per-turn latency), `caller_interrupted` (barge-in) and `ws_signature`.
+   (per-turn latency), `caller_interrupted` (barge-in) and `ws_signature` (must be `valid`:
+   the relay WebSocket is rejected without a valid Twilio signature).
 
 Webhooks with a missing or wrong `X-Twilio-Signature` get 403, so `PUBLIC_BASE_URL` must match the
 URL Twilio calls exactly.
@@ -79,7 +80,8 @@ service account is used instead, so no key is stored anywhere.
 Or set `GOOGLE_GENAI_USE_VERTEXAI=false` and `GOOGLE_API_KEY=<key>` to use the Gemini Developer API.
 
 If Gemini isn't configured (or credentials can't be loaded) the server still starts, logs
-`llm_unavailable`, and every turn speaks the fallback line. On success it logs `llm_configured`.
+`llm_unavailable`, and every turn speaks the fallback line. On success it logs `llm_configured`, then `llm_warmup` once a background warm-up request
+has finished (so the first call doesn't pay for connection setup).
 
 ### Gemini latency benchmark
 

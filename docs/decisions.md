@@ -107,6 +107,7 @@ Template:
 - **Decision:** B. `accountSid` is always enforced. The signature is checked against the `wss://` and `https://` forms of the relay URL and the result logged, but not enforced (`ENFORCE_WS_SIGNATURE = False`) until a real call confirms which URL matches.
 - **Why:** Rejects forged connections before any LLM work; accountSid alone is not secret.
 - **Consequences:** After the first real call, check the `ws_signature` log line and switch enforcement on.
+- **Update 2026-12-21 (Author confirmed):** a real call (ngrok, inbound courier leg) logged `ws_signature: valid` for the `wss://…/ws/relay` form. The signature is now enforced and only the `wss://` form is accepted; a missing, wrong or `https://`-form signature closes the socket with 1008 before `accept`. `ENFORCE_WS_SIGNATURE` was removed. In production `PUBLIC_BASE_URL` must match the host Twilio connects to, or every call is rejected.
 
 ## D-009 — Parse webhook bodies with the standard library (no python-multipart)
 - **Date:** 2026-12-13
@@ -137,3 +138,13 @@ Template:
 - **Decision:** C, with Vertex as the author's setup in `us-central1`. New env vars `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` (default `us-central1`). Settings are passed to `genai.Client` explicitly (`make_genai_client`), so the SDK's own environment lookup never picks the backend.
 - **Why:** No long-lived key in `.env`; the Cloud Run service account works without extra setup; billing goes through the GCP project. Same SDK, so no new dependency. `us-central1` is the project's gcloud default and a natural Cloud Run region.
 - **Consequences:** Developers need `gcloud auth application-default login`, the Vertex AI API enabled and the Vertex AI User role. If credentials can't be loaded the server still starts and every turn speaks the fallback line (`llm_unavailable` logged). Model availability and latency vary by region, so the D-006 benchmark runs on Vertex; on Vertex, `python -m app.bench --list` shows Google's publisher catalogue, not what the project can call (`gemini-2.5-flash-lite` is listed but returned 404 in `us-central1` and `global`), so confirm a candidate by benchmarking it.
+
+## D-012 — Warm up the Gemini client at server start
+- **Date:** 2026-12-21
+- **Phase:** 1
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** On the first real test call, the first completed turn took 2300 ms to first token, while later turns took 421–640 ms. As in the D-006 benchmark, the first Gemini request in a process pays for connection setup and fetching the ADC credentials.
+- **Options considered:** A) do nothing / B) warm up when each call connects (`relay_setup`) / C) one warm-up request at server start
+- **Decision:** C. The FastAPI lifespan starts `GeminiClient.warm_up()` as a background task: one tiny request, logged as `llm_warmup` (`ok` with `ms`, or `failed`). It never raises and doesn't delay startup; it is cancelled on shutdown if still running.
+- **Why:** Takes the cost off the courier's first sentence at almost no expense (one short request per process start). B would add a request to every call.
+- **Consequences:** A call arriving within a few seconds of startup can still pay the cost (warm-up measured 3.9 s against Vertex locally). If the connection goes idle for long, the cost may come back; revisit with Cloud Run in Phase 5 (min instances, keep-alive).

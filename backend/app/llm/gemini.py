@@ -4,6 +4,7 @@ Automatic function calling is disabled; the tool loop (Phase 2) runs in agents/b
 Auth is Vertex AI with Application Default Credentials or a Gemini API key (D-011).
 """
 
+import time
 from collections.abc import AsyncIterator
 from typing import Protocol
 
@@ -89,6 +90,20 @@ class GeminiClient:
                 log_event("llm_error", attempt=attempt, error=type(exc).__name__, detail=str(exc))
                 if produced or attempt == 2:
                     raise LLMError(str(exc)) from exc
+
+    async def warm_up(self) -> None:
+        """One tiny request, outside any call, so the first real turn doesn't pay for
+        connection setup and credential fetch (D-012). Never raises."""
+        start = time.perf_counter()
+        history = [types.Content(role="user", parts=[types.Part(text="Hi")])]
+        try:
+            async for _ in self.stream("Reply with one word.", history):
+                pass
+        except LLMError as exc:
+            log_event("llm_warmup", outcome="failed", error=str(exc)[:200])
+            return
+        ms = round((time.perf_counter() - start) * 1000)
+        log_event("llm_warmup", outcome="ok", ms=ms)
 
 
 class UnavailableLLM:

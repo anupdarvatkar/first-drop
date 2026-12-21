@@ -3,6 +3,10 @@
 Run from the backend/ folder:  uvicorn app.main:app --port 8080
 """
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, WebSocket
 
 from app.agents.base import Agent, load_prompt
@@ -53,7 +57,15 @@ def create_app(settings: Settings | None = None, llm: LLMClient | None = None) -
     def make_agent(role: str) -> Agent:
         return Agent(llm, prompts.get(role, prompts["courier"]))
 
-    app = FastAPI(title="FirstDrop")
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        # Warm Gemini in the background (D-012): startup isn't delayed, failures only log.
+        warmup = asyncio.create_task(llm.warm_up()) if isinstance(llm, GeminiClient) else None
+        yield
+        if warmup and not warmup.done():
+            warmup.cancel()
+
+    app = FastAPI(title="FirstDrop", lifespan=lifespan)
     app.state.settings = settings
     app.include_router(twiml_router)
 

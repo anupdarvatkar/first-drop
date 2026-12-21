@@ -3,9 +3,9 @@
 Webhooks: X-Twilio-Signature over PUBLIC_BASE_URL + path (+ query) and the form params.
 Bodies are parsed with the standard library (no python-multipart; proposed D-009).
 
-WebSocket: Twilio sends X-Twilio-Signature on the Conversation Relay handshake, but the
-docs don't say exactly which URL is signed. Until confirmed on a real call (proposed D-008)
-the handshake check is logged, not enforced; `setup.accountSid` is always enforced.
+WebSocket: Twilio sends X-Twilio-Signature on the Conversation Relay handshake, signed over
+the wss:// form of the relay URL (confirmed on a real call, D-008). It is enforced, and
+`setup.accountSid` is checked as well.
 """
 
 from urllib.parse import parse_qsl
@@ -15,8 +15,6 @@ from twilio.request_validator import RequestValidator
 
 from app.config import Settings
 from app.observability import log_event
-
-ENFORCE_WS_SIGNATURE = False
 
 
 async def verify_twilio_webhook(request: Request, settings: Settings) -> dict[str, str]:
@@ -35,18 +33,15 @@ async def verify_twilio_webhook(request: Request, settings: Settings) -> dict[st
 
 
 def check_ws_signature(websocket: WebSocket, settings: Settings) -> bool:
-    """Check the handshake signature against the candidate URLs; log which one matched."""
+    """True if the handshake carries a valid signature over the wss:// relay URL."""
     signature = websocket.headers.get("x-twilio-signature", "")
-    if not signature or not settings.twilio_auth_token:
-        log_event("ws_signature", result="missing", enforced=ENFORCE_WS_SIGNATURE)
+    if not signature or not settings.twilio_auth_token or not settings.public_base_url:
+        log_event("ws_signature", result="missing")
         return False
-    validator = RequestValidator(settings.twilio_auth_token)
     query = websocket.url.query
-    candidates = [settings.ws_relay_url, settings.public_url("/ws/relay")]
-    for candidate in candidates:
-        url = f"{candidate}?{query}" if query else candidate
-        if validator.validate(url, {}, signature):
-            log_event("ws_signature", result="valid", signed_url=url)
-            return True
-    log_event("ws_signature", result="invalid", enforced=ENFORCE_WS_SIGNATURE)
+    url = f"{settings.ws_relay_url}?{query}" if query else settings.ws_relay_url
+    if RequestValidator(settings.twilio_auth_token).validate(url, {}, signature):
+        log_event("ws_signature", result="valid")
+        return True
+    log_event("ws_signature", result="invalid")
     return False
