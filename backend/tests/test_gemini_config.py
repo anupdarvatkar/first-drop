@@ -7,8 +7,7 @@ from google.genai import types
 
 from app.config import Settings
 from app.llm import gemini
-from app.llm.gemini import UnavailableLLM, describe_backend, make_genai_client
-from app.main import _make_llm
+from app.llm.gemini import UnavailableLLM, describe_backend, make_genai_client, make_llm
 
 
 def _settings(**overrides: Any) -> Settings:
@@ -93,7 +92,7 @@ def test_describe_backend_has_no_secrets() -> None:
 
 
 def test_unconfigured_app_falls_back() -> None:
-    assert isinstance(_make_llm(_settings()), UnavailableLLM)
+    assert isinstance(make_llm(_settings()), UnavailableLLM)
 
 
 def test_credential_failure_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -102,11 +101,11 @@ def test_credential_failure_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(gemini.genai, "Client", boom)
     s = _settings(google_genai_use_vertexai=True, google_cloud_project="p")
-    assert isinstance(_make_llm(s), UnavailableLLM)
+    assert isinstance(make_llm(s), UnavailableLLM)
 
 
 def test_configured_app_uses_gemini(fake_client: list[dict[str, Any]]) -> None:
-    llm = _make_llm(_settings(google_genai_use_vertexai=True, google_cloud_project="p"))
+    llm = make_llm(_settings(google_genai_use_vertexai=True, google_cloud_project="p"))
     assert isinstance(llm, gemini.GeminiClient)
     assert llm.model == "gemini-2.5-flash"
 

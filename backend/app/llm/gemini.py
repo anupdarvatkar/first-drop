@@ -143,3 +143,23 @@ class UnavailableLLM:
     ) -> AsyncIterator[StreamItem]:
         raise LLMError("Gemini is not configured")
         yield ""  # pragma: no cover  (makes this an async generator)
+
+
+def make_llm(settings: Settings) -> "GeminiClient | UnavailableLLM":
+    """Gemini if configured; otherwise (or if credentials can't be loaded, e.g. no ADC)
+    a stand-in that makes every turn speak the fallback line, so the server still starts."""
+    gemini_error = settings.gemini_config_error()
+    if gemini_error is None:
+        try:
+            client = make_genai_client(settings)
+        except Exception as exc:
+            gemini_error = f"{type(exc).__name__}: {exc}"
+        else:
+            log_event("llm_configured", model=settings.gemini_model, **describe_backend(settings))
+            return GeminiClient(
+                client,
+                model=settings.gemini_model,
+                thinking_budget=settings.gemini_thinking_budget,
+            )
+    log_event("llm_unavailable", reason=gemini_error)
+    return UnavailableLLM()
