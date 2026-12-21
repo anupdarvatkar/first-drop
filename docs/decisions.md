@@ -148,3 +148,13 @@ Template:
 - **Decision:** C. The FastAPI lifespan starts `GeminiClient.warm_up()` as a background task: one tiny request, logged as `llm_warmup` (`ok` with `ms`, or `failed`). It never raises and doesn't delay startup; it is cancelled on shutdown if still running.
 - **Why:** Takes the cost off the courier's first sentence at almost no expense (one short request per process start). B would add a request to every call.
 - **Consequences:** A call arriving within a few seconds of startup can still pay the cost (warm-up measured 3.9 s against Vertex locally). If the connection goes idle for long, the cost may come back; revisit with Cloud Run in Phase 5 (min instances, keep-alive).
+
+## D-013 — Seed the agent's history with the welcome greeting
+- **Date:** 2026-12-21
+- **Phase:** 1
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** Twilio speaks the Conversation Relay `welcomeGreeting` itself, so the greeting never reached the agent's history. On the 2026-12-21 test call the caller said "Yes." over the greeting after hearing "FirstDrop."; Gemini saw only "Yes." and invented "Okay, I'll go ahead and book that for you."
+- **Options considered:** A) describe the greeting in the system prompt / B) seed the history with a stand-in caller turn `(call connected)` and the greeting as the agent's turn
+- **Decision:** B. `Agent(greeting=...)` starts the history with both turns; the stand-in is needed because Gemini expects a conversation to open with a user turn. Interrupts apply to the greeting like any reply (trimmed to what was heard, dropped if nothing was heard). Trimming keeps the opening. `COURIER_GREETING` lives in `app/agents/base.py` and the TwiML route uses the same constant.
+- **Why:** The model knows what it already asked, and the existing interrupt handling covers the greeting with no special case. A could not reflect a cut-off greeting and would mean changing the author-owned prompt.
+- **Consequences:** Every courier-leg request carries two extra short turns. Verified on Vertex: a cut-off greeting followed by "Yes." now gets "How can I help you today?". Phase 3 adds a recipient greeting the same way.

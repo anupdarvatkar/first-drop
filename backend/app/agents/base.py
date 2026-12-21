@@ -12,6 +12,13 @@ from app.llm.gemini import LLMClient
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 
+# Spoken by Twilio as the Conversation Relay welcomeGreeting, and seeded into the agent's
+# history so the model knows what it already said (D-013).
+COURIER_GREETING = "FirstDrop. Which driver and stop?"
+# Stand-in caller turn before the greeting: Gemini expects a conversation to open with a
+# user turn. Never spoken.
+CALL_CONNECTED = "(call connected)"
+
 
 def load_prompt(name: str) -> str:
     return (PROMPTS_DIR / f"{name}.md").read_text(encoding="utf-8")
@@ -22,11 +29,22 @@ def _content(role: str, text: str) -> types.Content:
 
 
 class Agent:
-    def __init__(self, llm: LLMClient, system_prompt: str, max_history: int = 40) -> None:
+    def __init__(
+        self,
+        llm: LLMClient,
+        system_prompt: str,
+        max_history: int = 40,
+        greeting: str | None = None,
+    ) -> None:
         self.llm = llm
         self.system_prompt = system_prompt
         self.max_history = max_history
         self.history: list[types.Content] = []
+        # The opening (stand-in caller turn + greeting) survives trimming (D-013).
+        self._opening_len = 0
+        if greeting:
+            self.history = [_content("user", CALL_CONNECTED), _content("model", greeting)]
+            self._opening_len = 2
 
     async def respond(self, user_text: str) -> AsyncIterator[str]:
         """Stream a reply. Whatever was generated (even if cancelled) is kept in history."""
@@ -49,9 +67,14 @@ class Agent:
             self.history[-1] = _content("model", heard)
         else:
             self.history.pop()
+            self._opening_len = min(self._opening_len, len(self.history))
 
     def _trim(self) -> None:
-        if len(self.history) > self.max_history:
-            self.history = self.history[-self.max_history :]
-            while self.history and self.history[0].role != "user":
-                self.history.pop(0)
+        if len(self.history) <= self.max_history:
+            return
+        opening = self.history[: self._opening_len]
+        rest = self.history[self._opening_len :]
+        rest = rest[-(self.max_history - len(opening)) :]
+        while rest and rest[0].role != "user":
+            rest.pop(0)
+        self.history = opening + rest

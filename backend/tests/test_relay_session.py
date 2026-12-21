@@ -7,9 +7,12 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 from twilio.request_validator import RequestValidator
 
+from app.agents.base import CALL_CONNECTED, COURIER_GREETING
 from app.config import Settings
 from app.llm.gemini import FALLBACK_LINE, UnavailableLLM
 from app.main import create_app
+
+OPENING = [("user", CALL_CONNECTED), ("model", COURIER_GREETING)]
 
 
 def _setup(account_sid: str = ACCOUNT_SID) -> str:
@@ -73,7 +76,7 @@ def test_streams_reply_as_whole_word_tokens(settings: Settings, events: list) ->
     assert [m["type"] for m in reply] == ["text"] * len(reply)
     assert "".join(m["token"] for m in reply) == "Hello, driver seven."
     assert reply[-1]["last"] is True and all(not m["last"] for m in reply[:-1])
-    assert history_text(llm.calls[0]) == [("user", "hi")]
+    assert history_text(llm.calls[0]) == OPENING + [("user", "hi")]
 
 
 def test_interrupt_cancels_reply_and_fixes_history(settings: Settings, events: list) -> None:
@@ -96,7 +99,7 @@ def test_interrupt_cancels_reply_and_fixes_history(settings: Settings, events: l
         second = _read_reply(ws)
     # Nothing more from the cancelled reply: the next tokens are the new reply only.
     assert "".join(m["token"] for m in second) == "Sure. "
-    assert history_text(llm.calls[1]) == [
+    assert history_text(llm.calls[1]) == OPENING + [
         ("user", "hi"),
         ("model", "Hello there"),  # what the caller heard, not what was generated
         ("user", "what?"),
@@ -148,7 +151,7 @@ def test_partial_prompt_is_ignored(settings: Settings, events: list) -> None:
         ws.send_text(_prompt("driver seven"))
         _read_reply(ws)
     assert len(llm.calls) == 1
-    assert history_text(llm.calls[0]) == [("user", "driver seven")]
+    assert history_text(llm.calls[0]) == OPENING + [("user", "driver seven")]
 
 
 def test_wrong_account_sid_closes_socket(settings: Settings, events: list) -> None:
@@ -169,7 +172,7 @@ def test_messages_before_setup_are_ignored(settings: Settings, events: list) -> 
         ws.send_text(_setup())
         ws.send_text(_prompt("hello"))
         _read_reply(ws)
-    assert history_text(llm.calls[0]) == [("user", "hello")]
+    assert history_text(llm.calls[0]) == OPENING + [("user", "hello")]
     assert any(e == "relay_message_before_setup" for e, _ in events)
     assert any(e == "relay_message_unparsed" for e, _ in events)
 
@@ -216,3 +219,28 @@ def test_ws_signature_rejected_without_auth_token(events: list) -> None:
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/relay", headers={"X-Twilio-Signature": "x"}):
             pass
+
+
+def _interrupt(heard: str, after_ms: int) -> str:
+    return json.dumps(
+        {
+            "type": "interrupt",
+            "utteranceUntilInterrupt": heard,
+            "durationUntilInterruptMs": after_ms,
+        }
+    )
+
+
+def test_cut_off_greeting_is_trimmed_to_what_was_heard(settings: Settings, events: list) -> None:
+    # The 2026-12-21 call: caller said "Yes." over the greeting after hearing "FirstDrop."
+    llm = FakeLLM(["Which driver and stop? "])
+    with _connect(settings, llm) as ws:
+        ws.send_text(_setup())
+        ws.send_text(_interrupt("FirstDrop.", 673))
+        ws.send_text(_prompt("Yes."))
+        _read_reply(ws)
+    assert history_text(llm.calls[0]) == [
+        ("user", CALL_CONNECTED),
+        ("model", "FirstDrop."),
+        ("user", "Yes."),
+    ]

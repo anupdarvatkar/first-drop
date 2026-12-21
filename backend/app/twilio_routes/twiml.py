@@ -3,13 +3,13 @@
 from fastapi import APIRouter, Request, Response
 from twilio.twiml.voice_response import Connect, VoiceResponse
 
+from app.agents.base import COURIER_GREETING
 from app.config import Settings
 from app.observability import log_event
 from app.twilio_routes.security import verify_twilio_webhook
 
 router = APIRouter()
 
-COURIER_GREETING = "FirstDrop. Which driver and stop?"
 COURIER_HINTS = "stop,driver,neighbour,pickup point,safe place,nobody home,signature"
 
 

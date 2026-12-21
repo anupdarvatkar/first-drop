@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket
 
-from app.agents.base import Agent, load_prompt
+from app.agents.base import COURIER_GREETING, Agent, load_prompt
 from app.config import Settings, get_settings
 from app.llm.gemini import (
     GeminiClient,
@@ -55,7 +55,9 @@ def create_app(settings: Settings | None = None, llm: LLMClient | None = None) -
     prompts = {"courier": load_prompt("echo")}  # Phase 1: one echo prompt for every leg
 
     def make_agent(role: str) -> Agent:
-        return Agent(llm, prompts.get(role, prompts["courier"]))
+        # Phase 1 has only the courier route; the recipient greeting arrives in Phase 3.
+        greeting = COURIER_GREETING if role == "courier" else None
+        return Agent(llm, prompts.get(role, prompts["courier"]), greeting=greeting)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
