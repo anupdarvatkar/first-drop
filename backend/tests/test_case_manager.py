@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import aiosqlite
 import pytest
@@ -38,17 +38,31 @@ class ScriptedChannel:
             raise
 
 
+_MANAGERS: list[CaseManager] = []
+
+
 def manager(conn: aiosqlite.Connection, script: Script | None = None) -> CaseManager:
     channel = ScriptedChannel(script) if script else None
-    return CaseManager(conn, Settings(_env_file=None), channel, FAST, today=SEED_DAY)
+    m = CaseManager(conn, Settings(_env_file=None), channel, FAST, today=SEED_DAY)
+    _MANAGERS.append(m)
+    return m
+
+
+@pytest.fixture(autouse=True)
+async def close_managers(conn: aiosqlite.Connection) -> AsyncIterator[None]:
+    """Stop timers and legs before the database fixture closes the connection (depending
+    on `conn` makes this tear down first)."""
+    yield
+    while _MANAGERS:
+        await _MANAGERS.pop().close()
 
 
 async def settle(m: CaseManager, case_id: str) -> CaseState:
-    for _ in range(200):
-        if m.state(case_id) not in (CaseState.RECIPIENT_DIALING, CaseState.RECIPIENT_CONNECTED):
-            break
-        await asyncio.sleep(0.01)
-    await asyncio.sleep(0.02)  # let the leg finish
+    """Wait for the recipient leg itself to finish (the state passes through NO_ANSWER a
+    moment before the outcome is recorded), then return the case state."""
+    task = m.live(case_id).channel_task
+    if task is not None:
+        await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 5)
     return m.state(case_id)
 
 
@@ -80,10 +94,8 @@ async def test_s4_preauthorised_safe_place_decides_without_calling(
     m = manager(conn, script=None)
     case_id = await m.open_case("7", 17)
     assert m.state(case_id) == CaseState.OUTCOME_DECIDED
-    events = drain(m, case_id)
-    assert [e.type for e in events] == ["outcome"]
-    assert events[0].text == "Leave it behind the blue garden gate and take a photo."
-    assert events[0].data["decided_by"] == "policy"
+    assert drain(m, case_id) == []  # no event: identify_stop gives the instruction
+    assert m.instruction(case_id) == "Leave it behind the blue garden gate and take a photo."
     with pytest.raises(CaseError):
         await m.contact_recipient(case_id)
     assert await states(conn, case_id) == ["CONTEXT_LOADED", "OUTCOME_DECIDED"]
@@ -285,7 +297,7 @@ async def test_courier_hangs_up_mid_call(conn: aiosqlite.Connection) -> None:
     await m.close()
 
 
-def test_closed_case_cannot_move() -> None:
+async def test_closed_case_cannot_move() -> None:
     assert TRANSITIONS[CaseState.CLOSED] == set()
     assert CaseState.COURIER_GONE in TRANSITIONS[CaseState.RECIPIENT_DIALING]
     assert CaseState.RECIPIENT_DIALING not in TRANSITIONS[CaseState.OUTCOME_DECIDED]

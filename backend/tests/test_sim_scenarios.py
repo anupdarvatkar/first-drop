@@ -160,7 +160,6 @@ async def test_s4_preauthorised_safe_place_without_calling(conn: aiosqlite.Conne
     courier = FakeLLM(
         [call("identify_stop", driver_id="7", stop_number=17)],
         ["Pre-authorised: leave it behind the blue garden gate and take a photo. "],
-        ["Thanks. "],  # phrases the outcome event
         [call("confirm_courier_done")],
         ["Bye. "],
     )
@@ -178,6 +177,8 @@ async def test_s4_preauthorised_safe_place_without_calling(conn: aiosqlite.Conne
         "location": "behind the blue garden gate"
     }
     assert recipient.calls == []
+    mentions = sum(line.count("blue garden gate") for line in said(t, "courier-agent"))
+    assert mentions == 1  # spoken once, not repeated from an outcome event
     identify_result = courier.calls[1][-1].parts[0].function_response.response  # type: ignore[union-attr,index]
     assert (
         identify_result["instruction"] == "Leave it behind the blue garden gate and take a photo."

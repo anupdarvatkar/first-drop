@@ -280,6 +280,8 @@ class CaseManager:
         live.record.decided_by = decided_by
         await self._transition(live, CaseState.OUTCOME_DECIDED, decided_by=decided_by)
         live.instruction = self.courier_instruction(live, selection)
+        if decided_by == "policy":
+            return  # decided while opening the case: identify_stop returns the instruction
         prefix = "They didn't answer. " if decided_by == "default" else ""
         self._push(
             live,
