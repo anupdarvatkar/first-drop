@@ -158,3 +158,13 @@ Template:
 - **Decision:** B. `Agent(greeting=...)` starts the history with both turns; the stand-in is needed because Gemini expects a conversation to open with a user turn. Interrupts apply to the greeting like any reply (trimmed to what was heard, dropped if nothing was heard). Trimming keeps the opening. `COURIER_GREETING` lives in `app/agents/base.py` and the TwiML route uses the same constant.
 - **Why:** The model knows what it already asked, and the existing interrupt handling covers the greeting with no special case. A could not reflect a cut-off greeting and would mean changing the author-owned prompt.
 - **Consequences:** Every courier-leg request carries two extra short turns. Verified on Vertex: a cut-off greeting followed by "Yes." now gets "How can I help you today?". Phase 3 adds a recipient greeting the same way.
+
+## D-014 — Data access: `aiosqlite` with plain SQL (no ORM)
+- **Date:** 2026-12-21
+- **Phase:** 2
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 4 allows SQLite via `aiosqlite` + plain SQL or `SQLModel`, and asks for one to be picked and recorded.
+- **Options considered:** A) `aiosqlite` + plain SQL / B) `SQLModel` (SQLAlchemy async session)
+- **Decision:** A. One module (`app/db.py`) with typed functions (e.g. `get_stop()`, `insert_case_event()`) that return pydantic models; schema in one SQL file; a test checks the schema and models match. No migrations: `python -m app.seed --reset` rebuilds the database.
+- **Why:** `aiosqlite` is already a dependency; about 15 small tables with simple key lookups and inserts; the pure policy engine needs pydantic models either way; every database round trip stays visible in the call path, avoiding async ORM pitfalls (e.g. lazy-loaded relationships raising at runtime); the schema and queries are easy to review.
+- **Consequences:** More hand-written SQL and row mapping; SQL mistakes surface in tests, not the editor; the schema is described twice (SQL and models), guarded by a test. **Scope note:** this is a choice for a hackathon (single process, SQLite, synthetic data, short timeline) and not a recommendation to adopt as-is in an enterprise context. There, a managed database, an ORM or query builder with typed queries, versioned schema migrations (e.g. Alembic), connection pooling and data-retention rules would need to be considered.
