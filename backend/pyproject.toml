@@ -29,6 +29,9 @@ dev = [
 [tool.setuptools.packages.find]
 include = ["app*"]
 
+[tool.setuptools.package-data]
+app = ["schema.sql", "prompts/*.md"]
+
 [tool.ruff]
 target-version = "py311"
 line-length = 100

@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     courier_voice: str = ""
     recipient_tts_provider: str = "ElevenLabs"
     recipient_voice: str = ""
+    # SQLite file (D-014); relative paths are resolved from the repo root.
+    database_path: str = "backend/firstdrop.db"
     demo_recipient_phone: str = ""
     allowed_outbound_numbers: str = ""
     dashboard_token: str = ""
@@ -62,6 +64,11 @@ class Settings(BaseSettings):
     judge_calls_per_number_per_day: int = 3
     judge_calls_global_per_hour: int = 20
     judge_calls_global_per_day: int = 100
+
+    @property
+    def database_file(self) -> Path:
+        path = Path(self.database_path)
+        return path if path.is_absolute() else REPO_ROOT / path
 
     @property
     def allowed_outbound_list(self) -> list[str]:

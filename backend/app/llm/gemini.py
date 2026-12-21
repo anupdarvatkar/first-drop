@@ -21,8 +21,18 @@ class LLMError(Exception):
     """The LLM failed after retrying; the caller should speak a fallback line."""
 
 
+# What a stream yields: spoken text, or a Part carrying a function call. The whole Part is
+# kept (not just the FunctionCall) so any thought signature goes back to Gemini unchanged.
+StreamItem = str | types.Part
+
+
 class LLMClient(Protocol):
-    def stream(self, system: str, history: list[types.Content]) -> AsyncIterator[str]: ...
+    def stream(
+        self,
+        system: str,
+        history: list[types.Content],
+        tools: list[types.Tool] | None = None,
+    ) -> AsyncIterator[StreamItem]: ...
 
 
 def make_genai_client(settings: Settings) -> genai.Client:
@@ -73,8 +83,13 @@ class GeminiClient:
             ),
         )
 
-    async def stream(self, system: str, history: list[types.Content]) -> AsyncIterator[str]:
-        config = self._config.model_copy(update={"system_instruction": system})
+    async def stream(
+        self,
+        system: str,
+        history: list[types.Content],
+        tools: list[types.Tool] | None = None,
+    ) -> AsyncIterator[StreamItem]:
+        config = self._config.model_copy(update={"system_instruction": system, "tools": tools})
         for attempt in (1, 2):
             produced = False
             try:
@@ -82,9 +97,13 @@ class GeminiClient:
                     model=self.model, contents=history, config=config
                 )
                 async for chunk in response:
-                    if chunk.text:
-                        produced = True
-                        yield chunk.text
+                    for part in _parts(chunk):
+                        if part.function_call:
+                            produced = True
+                            yield part
+                        elif part.text and not part.thought:
+                            produced = True
+                            yield part.text
                 return
             except Exception as exc:  # retry once on any API/transport error
                 log_event("llm_error", attempt=attempt, error=type(exc).__name__, detail=str(exc))
@@ -106,9 +125,41 @@ class GeminiClient:
         log_event("llm_warmup", outcome="ok", ms=ms)
 
 
+def _parts(chunk: types.GenerateContentResponse) -> list[types.Part]:
+    candidate = chunk.candidates[0] if chunk.candidates else None
+    if candidate is None or candidate.content is None:
+        return []
+    return list(candidate.content.parts or [])
+
+
 class UnavailableLLM:
     """Used when Gemini is not configured: every turn falls back."""
 
-    async def stream(self, system: str, history: list[types.Content]) -> AsyncIterator[str]:
+    async def stream(
+        self,
+        system: str,
+        history: list[types.Content],
+        tools: list[types.Tool] | None = None,
+    ) -> AsyncIterator[StreamItem]:
         raise LLMError("Gemini is not configured")
         yield ""  # pragma: no cover  (makes this an async generator)
+
+
+def make_llm(settings: Settings) -> "GeminiClient | UnavailableLLM":
+    """Gemini if configured; otherwise (or if credentials can't be loaded, e.g. no ADC)
+    a stand-in that makes every turn speak the fallback line, so the server still starts."""
+    gemini_error = settings.gemini_config_error()
+    if gemini_error is None:
+        try:
+            client = make_genai_client(settings)
+        except Exception as exc:
+            gemini_error = f"{type(exc).__name__}: {exc}"
+        else:
+            log_event("llm_configured", model=settings.gemini_model, **describe_backend(settings))
+            return GeminiClient(
+                client,
+                model=settings.gemini_model,
+                thinking_budget=settings.gemini_thinking_budget,
+            )
+    log_event("llm_unavailable", reason=gemini_error)
+    return UnavailableLLM()

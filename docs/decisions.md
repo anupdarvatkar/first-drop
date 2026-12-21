@@ -158,3 +158,53 @@ Template:
 - **Decision:** B. `Agent(greeting=...)` starts the history with both turns; the stand-in is needed because Gemini expects a conversation to open with a user turn. Interrupts apply to the greeting like any reply (trimmed to what was heard, dropped if nothing was heard). Trimming keeps the opening. `COURIER_GREETING` lives in `app/agents/base.py` and the TwiML route uses the same constant.
 - **Why:** The model knows what it already asked, and the existing interrupt handling covers the greeting with no special case. A could not reflect a cut-off greeting and would mean changing the author-owned prompt.
 - **Consequences:** Every courier-leg request carries two extra short turns. Verified on Vertex: a cut-off greeting followed by "Yes." now gets "How can I help you today?". Phase 3 adds a recipient greeting the same way.
+
+## D-014 — Data access: `aiosqlite` with plain SQL (no ORM)
+- **Date:** 2026-12-21
+- **Phase:** 2
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 4 allows SQLite via `aiosqlite` + plain SQL or `SQLModel`, and asks for one to be picked and recorded.
+- **Options considered:** A) `aiosqlite` + plain SQL / B) `SQLModel` (SQLAlchemy async session)
+- **Decision:** A. One module (`app/db.py`) with typed functions (e.g. `get_stop()`, `insert_case_event()`) that return pydantic models; schema in one SQL file; a test checks the schema and models match. No migrations: `python -m app.seed --reset` rebuilds the database.
+- **Why:** `aiosqlite` is already a dependency; about 15 small tables with simple key lookups and inserts; the pure policy engine needs pydantic models either way; every database round trip stays visible in the call path, avoiding async ORM pitfalls (e.g. lazy-loaded relationships raising at runtime); the schema and queries are easy to review.
+- **Consequences:** More hand-written SQL and row mapping; SQL mistakes surface in tests, not the editor; the schema is described twice (SQL and models), guarded by a test. **Scope note:** this is a choice for a hackathon (single process, SQLite, synthetic data, short timeline) and not a recommendation to adopt as-is in an enterprise context. There, a managed database, an ORM or query builder with typed queries, versioned schema migrations (e.g. Alembic), connection pooling and data-retention rules would need to be considered.
+
+## D-015 — Policy gaps in SPEC 7: depot fallback, auto-decide scope, combined restrictions
+- **Date:** 2026-12-21
+- **Phase:** 2
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 7 lists `RETURN_TO_DEPOT` as an option code but no rule produces it; R4 says "if a pre-authorised option is allowed → `auto_decision`" without saying which options can be pre-authorised; R2 and R3 can both apply to one parcel.
+- **Options considered:** per gap, see Decision.
+- **Decision:** (1) `RETURN_TO_DEPOT` is never offered to the recipient; it is only the fallback when no other option is possible (e.g. the no-answer default isn't allowed). (2) Only a pre-authorised **safe place** triggers `auto_decision` (S4); no pre-authorised neighbour. (3) Restrictions combine by intersection: an option must be allowed by every rule that applies (R2 + R3 → pickup point or redelivery).
+- **Why:** Keeps the recipient's choices to real delivery outcomes; matches S4 exactly; intersection is the safe reading when two rules restrict the same parcel.
+- **Consequences:** Encoded in `app/policy/rules.py` (author-owned) with unit tests for each case.
+
+## D-016 — Recipient leg behind a `RecipientChannel` interface
+- **Date:** 2026-12-21
+- **Phase:** 2
+- **Decided by:** Author (approved with the Phase 2 plan), proposed by Claude Code
+- **Context:** Phase 2 must run S1–S4 end to end in the text simulator; Phase 3 replaces the simulated recipient with a real outbound call. The orchestrator should not change between the two.
+- **Options considered:** A) build the orchestrator around Twilio calls and fake them in the simulator / B) a small interface the orchestrator calls, with a simulator implementation now and a Twilio one in Phase 3
+- **Decision:** B. `CaseManager.contact_recipient()` runs `RecipientChannel.contact(case_id, manager)` as a background task; the channel reports `recipient_answered()` / `recipient_unreachable()`; choices go through `select_option()` (always `validate_selection`); returning without a choice is NO_ANSWER. Timers (ring, leg, courier wait cap, progress lines) live in the manager and are cancelled on a decision; the leg itself is cancelled only on timeout, courier hang-up or shutdown, so the recipient can still hear a confirmation.
+- **Why:** Same state machine, policy checks and logging in the simulator, the tests and live calls.
+- **Consequences:** Phase 3 adds `TwilioRecipientChannel` (outbound call, status callbacks, machine detection) behind this interface. Courier hang-up currently cancels the recipient leg; finishing it politely and sending the SMS (SPEC 6) comes with the Twilio channel in Phase 3.
+
+## D-017 — Agent tools are bound to the call's case (no `case_id` argument)
+- **Date:** 2026-12-21
+- **Phase:** 2
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 8.2/8.3 list tools such as `get_allowed_options(case_id)` and `select_option(case_id, option_code, params)`.
+- **Options considered:** A) the model passes `case_id` / B) tools are created per call and bound to that call's case
+- **Decision:** B. Courier tools act on the case opened by `identify_stop`; recipient tools are created for one case. No tool takes a `case_id`.
+- **Why:** The model can never read or change another case, and can't get an ID wrong.
+- **Consequences:** Tool signatures differ from SPEC 8.2/8.3 by the missing `case_id`.
+
+## D-018 — The server starts the recipient call from `identify_stop`
+- **Date:** 2026-12-21
+- **Phase:** 2
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** In the first real-Gemini simulator run the courier agent said "I'll call the recipient" without calling `contact_recipient` (S1, S2; S3 only on the next turn). A prompt change fixed it in 1 of 3 runs.
+- **Options considered:** A) prompt wording only / B) start the call in code when `identify_stop` opens a case that policy hasn't already decided
+- **Decision:** B. `identify_stop` calls `CaseManager.contact_recipient()` and reports "calling now" (or why it can't); `contact_recipient` is removed from the courier's tools. `courier.md` step 3 now says to tell the courier and wait; step 5 says to lead with "they didn't answer" when that's the outcome (author-approved prompt changes).
+- **Why:** "The policy engine decides; the LLM only converses": whether to phone the recipient follows from policy, so it shouldn't depend on the model. Saves a model round trip before the call starts.
+- **Consequences:** Deviation from the SPEC 8.2 tool list. After the change, S1–S4 completed end to end with real Gemini (`python -m app.sim --auto`).

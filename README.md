@@ -6,7 +6,7 @@ policy-safe option and tells the courier what to do, all in about a minute.**
 Entry for the Twilio Voice AI Hackathon, Track 1: Voice AI Agent. Built on **Twilio Conversation
 Relay** with Google Gemini.
 
-> **Status:** Phase 1 (single voice agent over Conversation Relay). See [SPEC.md](SPEC.md) for the full design and build phases.
+> **Status:** Phase 2 (policy engine, data, both agents and the text simulator; the phone line still runs the Phase 1 echo agent). See [SPEC.md](SPEC.md) for the full design and build phases.
 
 ## How it works
 
@@ -83,6 +83,22 @@ If Gemini isn't configured (or credentials can't be loaded) the server still sta
 `llm_unavailable`, and every turn speaks the fallback line. On success it logs `llm_configured`, then `llm_warmup` once a background warm-up request
 has finished (so the first call doesn't pay for connection setup).
 
+### Data and text simulator
+
+```powershell
+# from backend/, with the venv active
+python -m app.seed                 # create and seed the SQLite database (DATABASE_PATH)
+python -m app.seed --reset         # rebuild it from scratch
+
+python -m app.sim --scenario S1                     # type as the courier and the recipient
+python -m app.sim --scenario S2 --auto              # scripted lines, real Gemini
+python -m app.sim --scenario S1 --auto-recipient "neighbour 12 Sam|yes"
+python -m app.sim --scenario S3 --auto --no-answer  # recipient doesn't pick up
+```
+
+Scenarios S1–S4 (SPEC 2) run on fictional seed data: driver 7, stops 14–17. The simulator uses the
+same orchestrator, policy engine and tools as live calls; type `/hangup` to hang up.
+
 ### Gemini latency benchmark
 
 ```powershell
@@ -108,10 +124,11 @@ ruff check . ; ruff format .
 ## How this was built
 
 FirstDrop was built by Anup Darvatkar with Claude Code (Anthropic) as the coding assistant. The
-author defined the product concept, architecture, policy rules, call flows, prompts and acceptance
-criteria (see [SPEC.md](SPEC.md) and [docs/decisions.md](docs/decisions.md)), and reviewed and
-tested all code. Claude Code generated most of the implementation under that direction. Runtime AI:
-Google Gemini (conversation) via Twilio Conversation Relay.
+author defined the product concept, architecture, policy rules (SPEC 7), call flows and acceptance
+criteria (see [SPEC.md](SPEC.md) and [docs/decisions.md](docs/decisions.md)); Claude Code drafted
+the rule code and agent prompts from the SPEC, and the author reviewed and approved them. The author
+reviewed and tested all code. Claude Code generated most of the implementation under that
+direction. Runtime AI: Google Gemini (conversation) via Twilio Conversation Relay.
 
 ## License
 
