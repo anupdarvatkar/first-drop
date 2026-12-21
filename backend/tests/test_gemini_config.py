@@ -3,6 +3,7 @@
 from typing import Any
 
 import pytest
+from google.genai import types
 
 from app.config import Settings
 from app.llm import gemini
@@ -123,7 +124,13 @@ class _FakeModels:
             raise RuntimeError("503 unavailable")
 
         async def chunks() -> Any:
-            yield type("Chunk", (), {"text": "Hi"})()
+            yield types.GenerateContentResponse(
+                candidates=[
+                    types.Candidate(
+                        content=types.Content(role="model", parts=[types.Part(text="Hi")])
+                    )
+                ]
+            )
 
         return chunks()
 

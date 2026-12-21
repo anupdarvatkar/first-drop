@@ -168,6 +168,8 @@ class RelaySession:
                 prompt_to_first_text_ms=_ms(prompt_end, first_sent),
                 llm_first_token_ms=_ms(prompt_end, first_llm),
                 total_ms=_ms(prompt_end, end),
+                tool_ms=self.agent.last_turn.tool_ms,
+                tools=self.agent.last_turn.tool_calls or None,
             )
             if reply:
                 log_event("agent_said", text="".join(reply), outcome=outcome)
