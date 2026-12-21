@@ -1,10 +1,15 @@
 import asyncio
 from collections.abc import AsyncIterator
+from datetime import date
+from pathlib import Path
 
+import aiosqlite
 import pytest
 from google.genai import types
 
 from app.config import Settings
+from app.db import connect
+from app.seed import build_database
 
 ACCOUNT_SID = "AC" + "0" * 32
 AUTH_TOKEN = "test-auth-token"
@@ -38,6 +43,18 @@ def settings() -> Settings:
         twilio_account_sid=ACCOUNT_SID,
         twilio_auth_token=AUTH_TOKEN,
     )
+
+
+SEED_DAY = date(2027, 1, 4)
+
+
+@pytest.fixture
+async def conn(tmp_path: Path) -> AsyncIterator[aiosqlite.Connection]:
+    """A freshly seeded database in a temp file."""
+    path = tmp_path / "test.db"
+    await build_database(path, SEED_DAY)
+    async with connect(path) as conn:
+        yield conn
 
 
 def history_text(history: list[types.Content]) -> list[tuple[str, str]]:

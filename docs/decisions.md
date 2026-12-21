@@ -168,3 +168,13 @@ Template:
 - **Decision:** A. One module (`app/db.py`) with typed functions (e.g. `get_stop()`, `insert_case_event()`) that return pydantic models; schema in one SQL file; a test checks the schema and models match. No migrations: `python -m app.seed --reset` rebuilds the database.
 - **Why:** `aiosqlite` is already a dependency; about 15 small tables with simple key lookups and inserts; the pure policy engine needs pydantic models either way; every database round trip stays visible in the call path, avoiding async ORM pitfalls (e.g. lazy-loaded relationships raising at runtime); the schema and queries are easy to review.
 - **Consequences:** More hand-written SQL and row mapping; SQL mistakes surface in tests, not the editor; the schema is described twice (SQL and models), guarded by a test. **Scope note:** this is a choice for a hackathon (single process, SQLite, synthetic data, short timeline) and not a recommendation to adopt as-is in an enterprise context. There, a managed database, an ORM or query builder with typed queries, versioned schema migrations (e.g. Alembic), connection pooling and data-retention rules would need to be considered.
+
+## D-015 — Policy gaps in SPEC 7: depot fallback, auto-decide scope, combined restrictions
+- **Date:** 2026-12-21
+- **Phase:** 2
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 7 lists `RETURN_TO_DEPOT` as an option code but no rule produces it; R4 says "if a pre-authorised option is allowed → `auto_decision`" without saying which options can be pre-authorised; R2 and R3 can both apply to one parcel.
+- **Options considered:** per gap, see Decision.
+- **Decision:** (1) `RETURN_TO_DEPOT` is never offered to the recipient; it is only the fallback when no other option is possible (e.g. the no-answer default isn't allowed). (2) Only a pre-authorised **safe place** triggers `auto_decision` (S4); no pre-authorised neighbour. (3) Restrictions combine by intersection: an option must be allowed by every rule that applies (R2 + R3 → pickup point or redelivery).
+- **Why:** Keeps the recipient's choices to real delivery outcomes; matches S4 exactly; intersection is the safe reading when two rules restrict the same parcel.
+- **Consequences:** Encoded in `app/policy/rules.py` (author-owned) with unit tests for each case.
