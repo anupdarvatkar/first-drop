@@ -268,3 +268,23 @@ Template:
 - **Decision:** B, with one added line in `courier.md` step 1 (author-approved) telling the agent what such a line means. Digits typed before `*` are ignored; at most 6 digits.
 - **Why:** The driver number is usually still needed, and the agent already handles that conversation; one path for spoken and typed stops.
 - **Consequences:** A model round trip as for speech. Typed lines are kept in the transcript as they were given to the agent.
+
+## D-025 — Outcome when the courier leaves before hearing it
+- **Date:** 2026-12-24
+- **Phase:** 3
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 6 has `any ──courier hangs up──► COURIER_GONE` but does not say what happens to the parcel, or to a recipient still on the line.
+- **Options considered:** A) keep any outcome already chosen / B) always fall back to the policy default / C) keep the chosen outcome only if it doesn't need the courier at the door, otherwise use the policy default (`default_on_no_answer`)
+- **Decision:** C. Neighbour and safe place need the courier; redelivery and pickup point don't. The fallback is recorded with `decided_by="courier_gone"`. A recipient on the line hears what happens instead (model-worded, fixed sentence as fallback), choices after that are refused, and the leg is hung up after at most 30 s. A recipient call still ringing is cancelled. A line in `recipient.md` (author-approved, flow step 7) tells the agent how to handle this event.
+- **Why:** The recipient and the SMS must only be told what will actually happen to the parcel.
+- **Consequences:** The case goes COURIER_GONE → CLOSED; the dashboard can flag it by `decided_by`.
+
+## D-026 — Outcome SMS sent at close, with shorter wording
+- **Date:** 2026-12-24
+- **Phase:** 3
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 5.4 sends the SMS with the outcome; its example includes a delivery time and "Reply HELP for options".
+- **Options considered:** A) send when the outcome is decided / B) send when the case closes (courier said done, or hung up)
+- **Decision:** B. The text is built from fixed templates filled from the validated outcome (never model output), to the same allow-listed number as the call, and logged in `sms_log` (a failed send is logged as `failed` and doesn't affect the case). The wording drops the time and "Reply HELP".
+- **Why:** If the courier leaves before hearing a neighbour choice, the outcome changes (D-025); sending at close means the text matches what happens. No time: the server has no Amsterdam time zone without adding `tzdata`. No "Reply HELP": replies aren't handled.
+- **Consequences:** The text arrives a few seconds after the courier's call ends rather than at decision time.
