@@ -1,4 +1,6 @@
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -36,9 +38,11 @@ def _signed(settings: Settings) -> dict[str, str]:
     return {"X-Twilio-Signature": signature}
 
 
-def _connect(settings: Settings, llm: Any) -> Any:
-    client = TestClient(create_app(settings, llm=llm))
-    return client.websocket_connect("/ws/relay", headers=_signed(settings))
+@contextmanager
+def _connect(settings: Settings, llm: Any) -> Iterator[Any]:
+    with TestClient(create_app(settings, llm=llm)) as client:  # runs the lifespan
+        with client.websocket_connect("/ws/relay", headers=_signed(settings)) as ws:
+            yield ws
 
 
 def _prompt(text: str) -> str:

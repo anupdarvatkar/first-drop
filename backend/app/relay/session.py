@@ -1,14 +1,16 @@
 """RelaySession: one per Conversation Relay WebSocket (SPEC 3, 5.3, 8.1, 11).
 
 Each reply runs as its own asyncio task so an `interrupt` (or a newer prompt) can cancel it.
-Per-turn latency is logged as a `turn_latency` event.
+Per-turn latency is logged as a `turn_latency` event. Once the leg has a case, every turn is
+written to the transcript in the background, so the database never delays a reply.
 """
 
 import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -31,6 +33,26 @@ from app.twilio_routes.security import check_ws_signature
 
 POLICY_VIOLATION = 1008
 
+# (case_id, leg, speaker, text, interrupted)
+TurnRecorder = Callable[[str, str, str, str, bool], Awaitable[None]]
+
+
+def _no_case() -> str | None:
+    return None
+
+
+@dataclass
+class Leg:
+    """What a session talks with: the leg's agent, and the case it is working on (the
+    courier's case is only known once identify_stop has found the stop)."""
+
+    agent: Agent
+    case_id: Callable[[], str | None] = _no_case
+
+
+# Builds the leg for a session from its setup message; None rejects the session.
+LegFactory = Callable[[SetupMessage], Leg | None]
+
 
 def _ms(start: float, end: float | None) -> int | None:
     return None if end is None else round((end - start) * 1000)
@@ -41,15 +63,19 @@ class RelaySession:
         self,
         websocket: WebSocket,
         settings: Settings,
-        agent_factory: Callable[[str], Agent],
+        leg_factory: LegFactory,
+        recorder: TurnRecorder | None = None,
     ) -> None:
         self.ws = websocket
         self.settings = settings
-        self.agent_factory = agent_factory
+        self.leg_factory = leg_factory
+        self.recorder = recorder
+        self.leg: Leg | None = None
         self.agent: Agent | None = None
         self.role: str | None = None
         self._turn: asyncio.Task[None] | None = None
         self._send_lock = asyncio.Lock()
+        self._records: set[asyncio.Task[None]] = set()
 
     async def run(self) -> None:
         if not check_ws_signature(self.ws, self.settings):
@@ -69,6 +95,9 @@ class RelaySession:
             log_event("relay_disconnected", code=exc.code)
         finally:
             await self._cancel_turn()
+            if self._records:
+                # wait(), not gather(): if this session is cancelled, the writes still finish.
+                await asyncio.wait(set(self._records))
 
     async def _dispatch(self, message: object) -> bool:
         """Handle one message; False means the session was closed."""
@@ -102,7 +131,12 @@ class RelaySession:
             leg=self.role,
             case_id=setup.customParameters.get("case_id"),
         )
-        self.agent = self.agent_factory(self.role)
+        self.leg = self.leg_factory(setup)
+        if self.leg is None:
+            log_event("relay_rejected", logging.WARNING, reason="no leg for this session")
+            await self.ws.close(code=POLICY_VIOLATION)
+            return False
+        self.agent = self.leg.agent
         log_event("relay_setup", direction=setup.direction)
         return True
 
@@ -111,6 +145,8 @@ class RelaySession:
             return
         prompt_end = time.perf_counter()
         await self._cancel_turn()
+        if self.leg is not None and self.leg.case_id():
+            bind_context(case_id=self.leg.case_id())  # copied into the turn task
         log_event("caller_said", text=prompt.voicePrompt, lang=prompt.lang)
         self._turn = asyncio.create_task(self._run_turn(prompt.voicePrompt, prompt_end))
 
@@ -155,6 +191,7 @@ class RelaySession:
             first_sent = first_sent or time.perf_counter()
         except LLMError:
             outcome = "fallback"
+            reply.append(FALLBACK_LINE)
             await self._send_text(FALLBACK_LINE, last=True)
             first_sent = first_sent or time.perf_counter()
         except asyncio.CancelledError:
@@ -173,3 +210,24 @@ class RelaySession:
             )
             if reply:
                 log_event("agent_said", text="".join(reply), outcome=outcome)
+            self._record(user_text, "".join(reply), interrupted=outcome == "interrupted")
+
+    def _record(self, caller: str, agent: str, interrupted: bool) -> None:
+        """Write one exchange to the transcript in the background (not cancelled with the
+        turn). Turns before the courier's stop is identified have no case and aren't kept."""
+        case_id = self.leg.case_id() if self.leg else None
+        if self.recorder is None or case_id is None:
+            return
+        recorder, leg = self.recorder, self.role or "courier"
+
+        async def write() -> None:
+            try:
+                await recorder(case_id, leg, "caller", caller, False)
+                if agent:
+                    await recorder(case_id, leg, "agent", agent, interrupted)
+            except Exception as exc:  # the transcript must never break a call
+                log_event("transcript_write_failed", logging.ERROR, error=str(exc))
+
+        task = asyncio.create_task(write())
+        self._records.add(task)
+        task.add_done_callback(self._records.discard)

@@ -7,6 +7,7 @@ model turns, and never reach the caller. Automatic function calling stays off (D
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,9 @@ class TurnMetrics:
     tool_calls: list[str] = field(default_factory=list)
 
 
+@lru_cache
 def load_prompt(name: str) -> str:
+    """Read a prompt file once per process (SPEC 8.4: loaded at startup)."""
     return (PROMPTS_DIR / f"{name}.md").read_text(encoding="utf-8")
 
 

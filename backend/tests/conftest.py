@@ -54,12 +54,14 @@ class FakeLLM:
 
 
 @pytest.fixture
-def settings() -> Settings:
+def settings(tmp_path: Path) -> Settings:
+    """Test settings; the app's lifespan seeds a fresh database in tmp_path."""
     return Settings(
         _env_file=None,
         public_base_url=BASE_URL,
         twilio_account_sid=ACCOUNT_SID,
         twilio_auth_token=AUTH_TOKEN,
+        database_path=str(tmp_path / "app.db"),
     )
 
 

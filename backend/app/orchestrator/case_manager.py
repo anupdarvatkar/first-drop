@@ -81,6 +81,7 @@ class _Live:
     timers: list[asyncio.Task[Any]] = field(default_factory=list)
     channel_task: asyncio.Task[None] | None = None
     instruction: str | None = None
+    picked_up: bool = False  # the recipient's phone was answered (person or machine)
 
 
 class CaseManager:
@@ -96,10 +97,14 @@ class CaseManager:
         self.settings = settings
         self.channel = channel
         self.timeouts = timeouts or Timeouts.from_settings(settings)
-        self.today = today or date.today()
+        self._today = today  # pinned in tests; otherwise the current date
         self._cases: dict[str, _Live] = {}
 
     # ------------------------------------------------------------ queries
+
+    @property
+    def today(self) -> date:
+        return self._today or date.today()
 
     def live(self, case_id: str) -> _Live:
         try:
@@ -194,6 +199,11 @@ class CaseManager:
         await self._stop_channel(live)
 
     # ------------------------------------------------------------ recipient side
+
+    async def recipient_picked_up(self, case_id: str) -> None:
+        """The phone was answered but it isn't known yet whether by a person (machine
+        detection runs first). Stops the ring timeout; the courier wait cap still applies."""
+        self.live(case_id).picked_up = True
 
     async def recipient_answered(self, case_id: str) -> None:
         live = self.live(case_id)
@@ -360,7 +370,7 @@ class CaseManager:
 
     async def _ring_timeout(self, live: _Live) -> None:
         await asyncio.sleep(self.timeouts.ring_s)
-        if live.record.state == CaseState.RECIPIENT_DIALING:
+        if live.record.state == CaseState.RECIPIENT_DIALING and not live.picked_up:
             await self._timeout(live, "ring timeout")
 
     async def _leg_timeout(self, live: _Live) -> None:
