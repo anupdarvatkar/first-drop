@@ -4,6 +4,8 @@
 model turns, and never reach the caller. Automatic function calling stays off (D-001).
 """
 
+import asyncio
+import contextlib
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -13,8 +15,9 @@ from typing import Any
 
 from google.genai import types
 
-from app.llm.gemini import LLMClient
+from app.llm.gemini import LLMClient, LLMError
 from app.observability import log_event
+from app.orchestrator.events import LegEvent
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 
@@ -24,6 +27,9 @@ COURIER_GREETING = "FirstDrop. Which driver and stop?"
 # Stand-in caller turn before the greeting: Gemini expects a conversation to open with a
 # user turn. Never spoken.
 CALL_CONNECTED = "(call connected)"
+
+# SPEC 6: if the model hasn't started phrasing an event by then, speak the template.
+EVENT_FIRST_TOKEN_S = 1.5
 
 MAX_TOOL_ROUNDS = 4  # after this many rounds of tool calls the model must answer in text
 
@@ -214,3 +220,41 @@ class Agent:
         while rest and not _is_caller_turn(rest[0]):
             rest.pop(0)
         self.history = opening + rest
+
+
+async def speak_event(
+    agent: Agent, event: LegEvent, first_token_s: float = EVENT_FIRST_TOKEN_S
+) -> AsyncIterator[str]:
+    """Tell the caller about an orchestrator event (SPEC 6).
+
+    Template events (progress, "picked up") are spoken as-is with no LLM call (latency).
+    Others (the courier's outcome, the recipient's "courier gone") are added to the history
+    as an [EVENT] line and the model phrases them; the template text is included so the
+    model has the exact words to pass on. If the model is slow to start or fails, the
+    template is spoken instead: the caller must always get it.
+    """
+    if event.is_template:
+        agent.add_spoken(event.text)
+        yield event.text
+        return
+    stream = agent.respond(f"{event.as_agent_note()} instruction={event.text!r}")
+    try:
+        try:
+            first = await asyncio.wait_for(anext(stream), first_token_s)
+        except (TimeoutError, LLMError, StopAsyncIteration) as exc:
+            log_event("event_template_fallback", reason=type(exc).__name__)
+            await stream.aclose()
+            agent.add_spoken(event.text)
+            yield event.text
+            return
+        yield first
+        try:
+            async for piece in stream:
+                yield piece
+        except LLMError:
+            log_event("event_template_fallback", reason="LLMError mid-reply")
+            agent.add_spoken(event.text)
+            yield " " + event.text
+    finally:
+        with contextlib.suppress(Exception):
+            await stream.aclose()

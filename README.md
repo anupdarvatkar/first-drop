@@ -6,7 +6,7 @@ policy-safe option and tells the courier what to do, all in about a minute.**
 Entry for the Twilio Voice AI Hackathon, Track 1: Voice AI Agent. Built on **Twilio Conversation
 Relay** with Google Gemini.
 
-> **Status:** Phase 3 in progress (live two-leg bridge: the phone line runs the courier agent, calls the recipient and relays the outcome; real-phone acceptance runs and SMS still to come). See [SPEC.md](SPEC.md) for the full design and build phases.
+> **Status:** Phase 3 in progress (live two-leg bridge: the phone line runs the courier agent, calls the recipient, relays the outcome and texts the recipient; real-phone acceptance runs still to come). See [SPEC.md](SPEC.md) for the full design and build phases.
 
 ## How it works
 

@@ -16,7 +16,7 @@ from app.orchestrator.case_manager import (
     Timeouts,
     case_state_json,
 )
-from app.orchestrator.events import TRANSITIONS, CaseState, CourierEvent, InvalidTransition
+from app.orchestrator.events import TRANSITIONS, CaseState, InvalidTransition, LegEvent
 
 FAST = Timeouts(
     ring_s=0.2, recipient_leg_max_s=0.2, courier_wait_update_s=0.05, max_courier_wait_s=1
@@ -66,7 +66,7 @@ async def settle(m: CaseManager, case_id: str) -> CaseState:
     return m.state(case_id)
 
 
-def drain(m: CaseManager, case_id: str) -> list[CourierEvent]:
+def drain(m: CaseManager, case_id: str) -> list[LegEvent]:
     q = m.courier_events(case_id)
     out = []
     while not q.empty():

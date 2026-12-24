@@ -27,11 +27,15 @@ FAST = Timeouts(ring_s=0.2, recipient_leg_max_s=0.3, courier_wait_update_s=5, ma
 
 
 class FakeTelephony:
-    def __init__(self, fail_create: bool = False, fail_end: set[str] | None = None) -> None:
+    def __init__(
+        self, fail_create: bool = False, fail_end: set[str] | None = None, fail_sms: bool = False
+    ) -> None:
         self.fail_create = fail_create
         self.fail_end = fail_end or set()
+        self.fail_sms = fail_sms
         self.created: list[dict[str, str]] = []
         self.ended: list[tuple[str, str]] = []
+        self.sms: list[tuple[str, str]] = []
 
     async def create_call(self, to: str, url: str, status_callback: str) -> str:
         await asyncio.sleep(0)
@@ -44,6 +48,13 @@ class FakeTelephony:
         self.ended.append((call_sid, status))
         if status in self.fail_end:
             raise RuntimeError(f"cannot set {status}")
+
+    async def send_sms(self, to: str, body: str) -> str:
+        await asyncio.sleep(0)
+        if self.fail_sms:
+            raise RuntimeError("twilio refused the message")
+        self.sms.append((to, body))
+        return "queued"
 
 
 async def until(check: Callable[[], object]) -> None:

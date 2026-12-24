@@ -37,7 +37,7 @@ UNREACHABLE_STATUSES = {"busy", "no-answer", "failed", "canceled"}
 
 
 class Telephony(Protocol):
-    """The Twilio REST calls the channel needs (faked in tests)."""
+    """The Twilio REST calls we make (faked in tests)."""
 
     async def create_call(self, to: str, url: str, status_callback: str) -> str:
         """Place the call; returns the CallSid."""
@@ -45,6 +45,10 @@ class Telephony(Protocol):
 
     async def end_call(self, call_sid: str, status: str) -> None:
         """Update the call to `completed` (in progress) or `canceled` (queued/ringing)."""
+        ...
+
+    async def send_sms(self, to: str, body: str) -> str:
+        """Send a text message; returns Twilio's initial status (e.g. `queued`)."""
         ...
 
 
@@ -71,6 +75,15 @@ class TwilioTelephony:
 
     async def end_call(self, call_sid: str, status: str) -> None:
         await asyncio.to_thread(self._client.calls(call_sid).update, status=status)
+
+    async def send_sms(self, to: str, body: str) -> str:
+        message = await asyncio.to_thread(
+            self._client.messages.create,
+            to=to,
+            from_=self.settings.twilio_phone_number,
+            body=body,
+        )
+        return str(message.status)
 
 
 def twilio_configured(settings: Settings) -> bool:

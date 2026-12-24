@@ -46,15 +46,16 @@ class CaseRecord(BaseModel):
     stop_id: int
     state: CaseState
     outcome: Selection | None = None
-    decided_by: str | None = None  # "policy" | "recipient" | "default"
+    decided_by: str | None = None  # "policy" | "recipient" | "default" | "courier_gone"
     created_at: str
     updated_at: str
 
 
-class CourierEvent(BaseModel):
-    """Pushed onto a case's courier queue. `text` is a ready-to-speak template line."""
+class LegEvent(BaseModel):
+    """Pushed onto a leg's event queue. `text` is a ready-to-speak template line, spoken
+    as-is for templates and as the fallback when the model phrases the event."""
 
-    type: str  # "progress" | "recipient_connected" | "outcome"
+    type: str  # courier: "progress" | "recipient_connected" | "outcome"; recipient: "courier_gone"
     text: str
     data: dict[str, Any] = Field(default_factory=dict)
 

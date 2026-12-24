@@ -15,14 +15,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date
 
-from app.agents.base import COURIER_GREETING, Agent
-from app.agents.courier import build_courier_agent, speak_event
+from app.agents.base import COURIER_GREETING, Agent, speak_event
+from app.agents.courier import build_courier_agent
 from app.agents.recipient import build_recipient_agent, recipient_greeting
 from app.config import get_settings
 from app.db import connect
 from app.llm.gemini import LLMClient, UnavailableLLM, make_llm
 from app.orchestrator.case_manager import CaseManager, Timeouts
-from app.orchestrator.events import CaseState, CourierEvent
+from app.orchestrator.events import CaseState, LegEvent
 from app.seed import SCENARIOS, build_database
 
 # Next line from a person, or None when they hang up.
@@ -125,7 +125,7 @@ async def _deliver_events(
     manager: CaseManager,
     case_id: str,
     t: Transcript,
-    held: list[CourierEvent] | None = None,
+    held: list[LegEvent] | None = None,
 ) -> None:
     queue = manager.courier_events(case_id)
     events = list(held or [])
@@ -143,7 +143,7 @@ async def _wait_for_recipient(
     """Courier holds while the recipient leg runs. Template lines (progress, picked up) are
     spoken as they arrive; the outcome is held and phrased by the agent afterwards."""
     queue = manager.courier_events(case_id)
-    held: list[CourierEvent] = []
+    held: list[LegEvent] = []
     channel_task = manager.live(case_id).channel_task
     # Wait for the leg itself, not just the state: the state moves to NO_ANSWER a moment
     # before the outcome event is queued.

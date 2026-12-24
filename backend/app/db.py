@@ -274,3 +274,22 @@ async def list_transcript(conn: aiosqlite.Connection, case_id: str) -> list[dict
     sql = "SELECT leg, speaker, text FROM transcript_turns WHERE case_id = ? ORDER BY id"
     async with conn.execute(sql, (case_id,)) as cur:
         return [dict(r) for r in await cur.fetchall()]
+
+
+# ---------------------------------------------------------------- SMS
+
+
+async def insert_sms(
+    conn: aiosqlite.Connection, case_id: str, to_number: str, body: str, status: str
+) -> None:
+    await conn.execute(
+        "INSERT INTO sms_log (case_id, to_number, body, ts, status) VALUES (?, ?, ?, ?, ?)",
+        (case_id, to_number, body, now_iso(), status),
+    )
+    await conn.commit()
+
+
+async def list_sms(conn: aiosqlite.Connection, case_id: str) -> list[dict[str, Any]]:
+    sql = "SELECT to_number, body, status FROM sms_log WHERE case_id = ? ORDER BY id"
+    async with conn.execute(sql, (case_id,)) as cur:
+        return [dict(r) for r in await cur.fetchall()]

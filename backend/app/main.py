@@ -14,15 +14,15 @@ from datetime import date
 
 from fastapi import FastAPI, WebSocket
 
-from app.agents.base import load_prompt
-from app.agents.courier import build_courier_agent, speak_event
+from app.agents.base import load_prompt, speak_event
+from app.agents.courier import build_courier_agent
 from app.agents.recipient import build_recipient_agent
 from app.config import Settings, get_settings
 from app.db import connect
 from app.llm.gemini import GeminiClient, LLMClient, make_llm
 from app.observability import configure_logging, log_event
 from app.orchestrator.case_manager import CaseError, CaseManager
-from app.orchestrator.events import CaseState, CourierEvent
+from app.orchestrator.events import CaseState, LegEvent
 from app.relay.protocol import SetupMessage
 from app.relay.session import Leg, RelaySession
 from app.seed import build_database
@@ -32,6 +32,7 @@ from app.telephony.calls import (
     TwilioTelephony,
     twilio_configured,
 )
+from app.telephony.sms import OutcomeSms
 from app.twilio_routes.status import router as status_router
 from app.twilio_routes.twiml import router as twiml_router
 
@@ -59,12 +60,14 @@ def create_app(
         warmup = asyncio.create_task(llm.warm_up()) if isinstance(llm, GeminiClient) else None
         await build_database(settings.database_file, date.today())  # no-op if seeded
         async with connect(settings.database_file) as conn:
-            channel = None
+            channel, sms = None, None
             if telephony is not None or twilio_configured(settings):
-                channel = TwilioRecipientChannel(settings, telephony or TwilioTelephony(settings))
+                phone = telephony or TwilioTelephony(settings)
+                channel = TwilioRecipientChannel(settings, phone)
+                sms = OutcomeSms(settings, phone)
             else:
                 log_event("recipient_calls_disabled", reason="Twilio not fully configured")
-            manager = CaseManager(conn, settings, channel)
+            manager = CaseManager(conn, settings, channel, sms=sms)
             app.state.manager = manager
             app.state.recipient_channel = channel
             try:
@@ -92,12 +95,25 @@ def create_app(
             return None
         ended: list[str] = []
         agent = build_recipient_agent(llm, manager, case_id, on_end=ended.append)
-        return Leg(agent, case_id=lambda: case_id, end_reason=lambda: ended[0] if ended else None)
+
+        def end_reason() -> str | None:
+            """The agent called end_call, or the case is over (the courier left: D-025)."""
+            if ended:
+                return ended[0]
+            return "case closed" if manager.state(case_id) == CaseState.CLOSED else None
+
+        return Leg(
+            agent,
+            case_id=lambda: case_id,
+            events=lambda: manager.recipient_events(case_id),
+            speak_event=lambda event: speak_event(agent, event),
+            end_reason=end_reason,
+        )
 
     def courier_leg(manager: CaseManager) -> Leg:
         agent, cc = build_courier_agent(llm, manager)
 
-        def events() -> asyncio.Queue[CourierEvent] | None:
+        def events() -> asyncio.Queue[LegEvent] | None:
             return manager.courier_events(cc.case_id) if cc.case_id else None
 
         async def closed() -> None:

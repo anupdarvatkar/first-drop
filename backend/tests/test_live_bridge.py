@@ -13,13 +13,12 @@ from fastapi.testclient import TestClient
 from test_recipient_call import FakeTelephony, call_settings, until
 from twilio.request_validator import RequestValidator
 
-from app.agents.base import CALL_CONNECTED, COURIER_GREETING, Agent
-from app.agents.courier import speak_event
+from app.agents.base import CALL_CONNECTED, COURIER_GREETING, Agent, speak_event
 from app.config import Settings
 from app.llm.gemini import UnavailableLLM
 from app.main import create_app
 from app.orchestrator.case_manager import CaseManager
-from app.orchestrator.events import CaseState, CourierEvent
+from app.orchestrator.events import CaseState, LegEvent
 from app.relay.session import end_grace_s
 
 S1_CALL = [call("identify_stop", driver_id="7", stop_number=14)]
@@ -29,14 +28,14 @@ NEIGHBOUR = {"neighbour_house_number": 12, "neighbour_name": "Sam"}
 # ---------------------------------------------------------------- speak_event (unit)
 
 
-async def _say(agent: Agent, event: CourierEvent, first_token_s: float = 1.5) -> str:
+async def _say(agent: Agent, event: LegEvent, first_token_s: float = 1.5) -> str:
     return "".join([p async for p in speak_event(agent, event, first_token_s)])
 
 
 async def test_template_event_is_spoken_without_llm_and_kept_in_history() -> None:
     llm = FakeLLM()
     agent = Agent(llm, "sys", greeting=COURIER_GREETING)
-    said = await _say(agent, CourierEvent(type="progress", text="Still ringing them."))
+    said = await _say(agent, LegEvent(type="progress", text="Still ringing them."))
     assert said == "Still ringing them."
     assert llm.calls == []
     assert history_text(agent.history)[-1] == (
@@ -45,7 +44,7 @@ async def test_template_event_is_spoken_without_llm_and_kept_in_history() -> Non
     )
 
 
-OUTCOME = CourierEvent(
+OUTCOME = LegEvent(
     type="outcome",
     text="Leave it with Sam at number 12, and take a photo.",
     data={"outcome": "NEIGHBOUR"},

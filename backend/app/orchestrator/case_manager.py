@@ -3,7 +3,8 @@
 The recipient side sits behind `RecipientChannel` (D-016): Phase 2 uses a simulator
 channel (app/sim.py); Phase 3 adds an outbound Twilio call behind the same interface.
 Every state change goes to `case_events`; every policy evaluation and selection goes to
-`decisions` with its trace.
+`decisions` with its trace. When a case closes, the recipient gets an SMS with the final
+outcome (SPEC 5.4).
 """
 
 import asyncio
@@ -25,9 +26,10 @@ from app.orchestrator.events import (
     TRANSITIONS,
     CaseRecord,
     CaseState,
-    CourierEvent,
     InvalidTransition,
+    LegEvent,
 )
+from app.orchestrator.wording import NEEDS_COURIER, courier_gone_line, sms_body
 from app.policy.engine import evaluate, validate_selection
 from app.policy.models import (
     OptionCode,
@@ -66,6 +68,18 @@ class RecipientChannel(Protocol):
         ...
 
 
+class OutcomeSender(Protocol):
+    async def send(self, db_phone: str | None, body: str) -> Any:
+        """Text the recipient; returns an object with `to` and `status`, or None if there
+        is no allowed number (see app/telephony/sms.py)."""
+        ...
+
+
+# After the courier leaves, a recipient still on the line gets this long to hear the news
+# before the call is hung up.
+COURIER_GONE_LEG_GRACE_S = 30.0
+
+
 class CaseError(Exception):
     """A request that can't be done in the case's current state (returned to the LLM)."""
 
@@ -76,12 +90,14 @@ class _Live:
     stop: db.StopContext
     policy: PolicyInput
     decision: PolicyDecision
-    courier_queue: asyncio.Queue[CourierEvent] = field(default_factory=asyncio.Queue)
+    courier_queue: asyncio.Queue[LegEvent] = field(default_factory=asyncio.Queue)
+    recipient_queue: asyncio.Queue[LegEvent] = field(default_factory=asyncio.Queue)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     timers: list[asyncio.Task[Any]] = field(default_factory=list)
     channel_task: asyncio.Task[None] | None = None
     instruction: str | None = None
     picked_up: bool = False  # the recipient's phone was answered (person or machine)
+    background: set[asyncio.Task[None]] = field(default_factory=set)  # e.g. the SMS
 
 
 class CaseManager:
@@ -92,10 +108,12 @@ class CaseManager:
         channel: RecipientChannel | None = None,
         timeouts: Timeouts | None = None,
         today: date | None = None,
+        sms: OutcomeSender | None = None,
     ) -> None:
         self.conn = conn
         self.settings = settings
         self.channel = channel
+        self.sms = sms
         self.timeouts = timeouts or Timeouts.from_settings(settings)
         self._today = today  # pinned in tests; otherwise the current date
         self._cases: dict[str, _Live] = {}
@@ -118,8 +136,11 @@ class CaseManager:
     def decision(self, case_id: str) -> PolicyDecision:
         return self.live(case_id).decision
 
-    def courier_events(self, case_id: str) -> asyncio.Queue[CourierEvent]:
+    def courier_events(self, case_id: str) -> asyncio.Queue[LegEvent]:
         return self.live(case_id).courier_queue
+
+    def recipient_events(self, case_id: str) -> asyncio.Queue[LegEvent]:
+        return self.live(case_id).recipient_queue
 
     def instruction(self, case_id: str) -> str | None:
         return self.live(case_id).instruction
@@ -186,17 +207,47 @@ class CaseManager:
                 raise CaseError(f"no outcome to confirm yet (state {live.record.state})")
             await self._transition(live, CaseState.CLOSED)
         self._stop_timers(live)
+        self._after_close(live)
 
     async def courier_gone(self, case_id: str) -> None:
-        """Courier hung up: any open state -> COURIER_GONE -> CLOSED (SPEC 6)."""
+        """Courier hung up before hearing an outcome: any open state -> COURIER_GONE ->
+        CLOSED (SPEC 6). The outcome becomes the policy default unless it can happen without
+        the courier (D-025). A recipient on the line is told, then the leg ends; a call
+        still ringing is hung up."""
         live = self.live(case_id)
         async with live.lock:
-            if live.record.state in (CaseState.CLOSED, CaseState.COURIER_GONE):
+            state = live.record.state
+            if state in (CaseState.CLOSED, CaseState.COURIER_GONE):
                 return
+            on_line = state == CaseState.RECIPIENT_CONNECTED
             await self._transition(live, CaseState.COURIER_GONE)
+            outcome = live.record.outcome
+            if outcome is None or outcome.code in NEEDS_COURIER:
+                outcome = live.decision.default_on_no_answer
+                live.record.outcome = outcome
+                live.record.decided_by = "courier_gone"
+                live.instruction = self.courier_instruction(live, outcome)
+                await db.insert_case_event(
+                    self.conn,
+                    case_id,
+                    "outcome",
+                    {"decided_by": "courier_gone", **outcome.model_dump(mode="json")},
+                )
             await self._transition(live, CaseState.CLOSED)
+            if on_line:
+                live.recipient_queue.put_nowait(
+                    LegEvent(
+                        type="courier_gone",
+                        text=courier_gone_line(live.policy, outcome),
+                        data={"outcome": outcome.code.value},
+                    )
+                )
         self._stop_timers(live)
-        await self._stop_channel(live)
+        if on_line:
+            self._spawn(live, self._stop_channel_after(live, COURIER_GONE_LEG_GRACE_S))
+        else:
+            await self._stop_channel(live)
+        self._after_close(live)
 
     # ------------------------------------------------------------ recipient side
 
@@ -211,7 +262,7 @@ class CaseManager:
             if live.record.state != CaseState.RECIPIENT_DIALING:
                 return
             await self._transition(live, CaseState.RECIPIENT_CONNECTED)
-            self._push(live, CourierEvent(type="recipient_connected", text="They've picked up."))
+            self._push(live, LegEvent(type="recipient_connected", text="They've picked up."))
         self._spawn(live, self._leg_timeout(live))
 
     async def recipient_unreachable(self, case_id: str, reason: str) -> None:
@@ -295,7 +346,7 @@ class CaseManager:
         prefix = "They didn't answer. " if decided_by == "default" else ""
         self._push(
             live,
-            CourierEvent(
+            LegEvent(
                 type="outcome",
                 text=prefix + live.instruction,
                 data={
@@ -336,7 +387,7 @@ class CaseManager:
             return f"Keep the parcel on the van. Redelivery is {slot.label}."
         return "Keep the parcel and return it to the depot."
 
-    def _push(self, live: _Live, event: CourierEvent) -> None:
+    def _push(self, live: _Live, event: LegEvent) -> None:
         live.courier_queue.put_nowait(event)
 
     def _spawn(self, live: _Live, coro: Coroutine[Any, Any, None]) -> None:
@@ -394,7 +445,29 @@ class CaseManager:
             await asyncio.sleep(self.timeouts.courier_wait_update_s)
             if live.record.state not in WAITING:
                 return
-            self._push(live, CourierEvent(type="progress", text=PROGRESS_LINES[live.record.state]))
+            self._push(live, LegEvent(type="progress", text=PROGRESS_LINES[live.record.state]))
+
+    async def _stop_channel_after(self, live: _Live, delay_s: float) -> None:
+        await asyncio.sleep(delay_s)
+        await self._stop_channel(live)
+
+    def _after_close(self, live: _Live) -> None:
+        """Text the recipient the final outcome, in the background."""
+        if self.sms is None or live.record.outcome is None:
+            return
+        task = asyncio.create_task(self._send_sms(live))
+        live.background.add(task)
+        task.add_done_callback(live.background.discard)
+
+    async def _send_sms(self, live: _Live) -> None:
+        assert self.sms is not None and live.record.outcome is not None
+        body = sms_body(live.policy, live.record.outcome, live.record.decided_by)
+        try:
+            result = await self.sms.send(live.stop.recipient.phone, body)
+            if result is not None:
+                await db.insert_sms(self.conn, live.record.id, result.to, body, result.status)
+        except Exception as exc:  # the SMS must never break the case
+            log_event("sms_error", case_id=live.record.id, error=str(exc))
 
     async def close(self) -> None:
         for live in self._cases.values():
@@ -403,6 +476,8 @@ class CaseManager:
             for task in live.timers:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            if live.background:
+                await asyncio.wait(set(live.background))  # let a pending SMS finish
 
 
 def case_state_json(manager: CaseManager, case_id: str | None, view: str) -> str | None:

@@ -23,7 +23,7 @@ from app.agents.base import Agent
 from app.config import Settings
 from app.llm.gemini import FALLBACK_LINE, LLMError
 from app.observability import bind_context, log_event
-from app.orchestrator.events import CourierEvent
+from app.orchestrator.events import LegEvent
 from app.relay.chunker import TextChunker
 from app.relay.protocol import (
     DtmfMessage,
@@ -56,7 +56,7 @@ def _no_case() -> str | None:
     return None
 
 
-def _no_events() -> asyncio.Queue[CourierEvent] | None:
+def _no_events() -> asyncio.Queue[LegEvent] | None:
     return None
 
 
@@ -77,8 +77,8 @@ class Leg:
 
     agent: Agent
     case_id: Callable[[], str | None] = _no_case
-    events: Callable[[], asyncio.Queue[CourierEvent] | None] = _no_events
-    speak_event: Callable[[CourierEvent], AsyncIterator[str]] | None = None
+    events: Callable[[], asyncio.Queue[LegEvent] | None] = _no_events
+    speak_event: Callable[[LegEvent], AsyncIterator[str]] | None = None
     end_reason: Callable[[], str | None] = _no_end
     on_close: Callable[[], Awaitable[None]] | None = None
 
@@ -114,7 +114,7 @@ class RelaySession:
         self._send_lock = asyncio.Lock()
         self._records: set[asyncio.Task[None]] = set()
         self._pump: asyncio.Task[None] | None = None
-        self._pump_queue: asyncio.Queue[CourierEvent] | None = None
+        self._pump_queue: asyncio.Queue[LegEvent] | None = None
         self._ending: asyncio.Task[None] | None = None
         self._keypad: str | None = None  # digits typed since "*", or None
 
@@ -196,6 +196,7 @@ class RelaySession:
             return False
         self.agent = self.leg.agent
         log_event("relay_setup", direction=setup.direction)
+        self._start_pump()  # the recipient leg has its case (and events) from the start
         return True
 
     async def _on_prompt(self, prompt: PromptMessage) -> None:
@@ -314,7 +315,7 @@ class RelaySession:
         if reason is not None and self._ending is None:
             self._ending = asyncio.create_task(self._end_session(reason, said))
 
-    async def _pump_events(self, queue: asyncio.Queue[CourierEvent]) -> None:
+    async def _pump_events(self, queue: asyncio.Queue[LegEvent]) -> None:
         """Speak orchestrator events between replies (SPEC 6). A reply in progress is
         finished first; a template line already superseded by a later event is skipped."""
         assert self.leg is not None and self.leg.speak_event is not None

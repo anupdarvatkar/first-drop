@@ -238,3 +238,33 @@ Template:
 - **Decision:** B, as SPEC 8.4 says ("loaded at startup").
 - **Why:** No file I/O in the call path.
 - **Consequences:** Editing a prompt needs a server restart (uvicorn `--reload` does this).
+
+## D-022 — Courier progress line every 8 s (not 10 s)
+- **Date:** 2026-12-24
+- **Phase:** 3
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** Phase 3 AC: the courier never hears more than 10 s of silence. SPEC 6 sets `COURIER_WAIT_UPDATE_S=10`; a line every 10 s, plus the time to speak it, leaves gaps longer than 10 s.
+- **Options considered:** A) keep 10 / B) 8 / C) shorter still
+- **Decision:** B. Default `COURIER_WAIT_UPDATE_S=8` in `config.py`, `Timeouts` and `.env.example`. The timeout settings are now floats so tests can use sub-second values.
+- **Why:** Leaves room for TTS and network delay under 10 s without repeating "Still ringing them" too often.
+- **Consequences:** Check the gaps in the logs on the real-phone runs.
+
+## D-023 — Courier hanging up after hearing the outcome closes the case normally
+- **Date:** 2026-12-24
+- **Phase:** 3
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 6 has `OUTCOME_DECIDED ──courier informed + SMS sent──► CLOSED` and `any ──courier hangs up──► COURIER_GONE`. A courier who hangs up straight after hearing the instruction, without saying "done", matches both.
+- **Options considered:** A) any hang-up is COURIER_GONE / B) after the outcome was delivered → CLOSED; before → COURIER_GONE
+- **Decision:** B. "Delivered" means the outcome event has been taken off the courier's queue to be spoken (or the policy decided at `identify_stop` and the instruction came back in that reply).
+- **Why:** Hanging up after the instruction is the normal end of a call; COURIER_GONE should mean the courier left before knowing what to do, which is what the dashboard should flag.
+- **Consequences:** An outcome cut off mid-sentence by the hang-up still counts as delivered.
+
+## D-024 — Keypad stop entry reaches the courier agent as text
+- **Date:** 2026-12-24
+- **Phase:** 3
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 8.2: accept DTMF `*` + stop digits + `#`.
+- **Options considered:** A) look up the stop in code from the digits / B) pass `(typed on keypad) stop 14` to the agent as the caller's words
+- **Decision:** B, with one added line in `courier.md` step 1 (author-approved) telling the agent what such a line means. Digits typed before `*` are ignored; at most 6 digits.
+- **Why:** The driver number is usually still needed, and the agent already handles that conversation; one path for spoken and typed stops.
+- **Consequences:** A model round trip as for speech. Typed lines are kept in the transcript as they were given to the agent.
