@@ -48,7 +48,7 @@ PROGRESS_LINES = {
 class Timeouts:
     ring_s: float = 25
     recipient_leg_max_s: float = 90
-    courier_wait_update_s: float = 10
+    courier_wait_update_s: float = 8
     max_courier_wait_s: float = 120
 
     @classmethod

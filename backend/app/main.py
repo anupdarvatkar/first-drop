@@ -15,13 +15,14 @@ from datetime import date
 from fastapi import FastAPI, WebSocket
 
 from app.agents.base import load_prompt
-from app.agents.courier import build_courier_agent
+from app.agents.courier import build_courier_agent, speak_event
 from app.agents.recipient import build_recipient_agent
 from app.config import Settings, get_settings
 from app.db import connect
 from app.llm.gemini import GeminiClient, LLMClient, make_llm
 from app.observability import configure_logging, log_event
 from app.orchestrator.case_manager import CaseError, CaseManager
+from app.orchestrator.events import CaseState, CourierEvent
 from app.relay.protocol import SetupMessage
 from app.relay.session import Leg, RelaySession
 from app.seed import build_database
@@ -81,20 +82,42 @@ def create_app(
     def make_leg(setup: SetupMessage) -> Leg | None:
         manager: CaseManager = app.state.manager
         if setup.customParameters.get("role") == "recipient":
-            case_id = setup.customParameters.get("case_id", "")
-            try:
-                manager.live(case_id)
-            except CaseError:
-                return None
-            agent = build_recipient_agent(
-                llm,
-                manager,
-                case_id,
-                on_end=lambda reason: log_event("recipient_end_call", reason=reason),
-            )
-            return Leg(agent, lambda: case_id)
+            return recipient_leg(manager, setup.customParameters.get("case_id", ""))
+        return courier_leg(manager)
+
+    def recipient_leg(manager: CaseManager, case_id: str) -> Leg | None:
+        try:
+            manager.live(case_id)
+        except CaseError:
+            return None
+        ended: list[str] = []
+        agent = build_recipient_agent(llm, manager, case_id, on_end=ended.append)
+        return Leg(agent, case_id=lambda: case_id, end_reason=lambda: ended[0] if ended else None)
+
+    def courier_leg(manager: CaseManager) -> Leg:
         agent, cc = build_courier_agent(llm, manager)
-        return Leg(agent, lambda: cc.case_id)
+
+        def events() -> asyncio.Queue[CourierEvent] | None:
+            return manager.courier_events(cc.case_id) if cc.case_id else None
+
+        async def closed() -> None:
+            """The courier hung up. After the outcome was delivered the case is done
+            (SPEC 6: courier informed -> CLOSED); before that it is COURIER_GONE."""
+            if cc.case_id is None:
+                return
+            state = manager.state(cc.case_id)
+            if state == CaseState.OUTCOME_DECIDED and manager.courier_events(cc.case_id).empty():
+                await manager.confirm_courier_done(cc.case_id)
+            elif state != CaseState.CLOSED:
+                await manager.courier_gone(cc.case_id)
+
+        return Leg(
+            agent,
+            case_id=lambda: cc.case_id,
+            events=events,
+            speak_event=lambda event: speak_event(agent, event),
+            on_close=closed,
+        )
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

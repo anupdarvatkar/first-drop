@@ -63,7 +63,7 @@ class TwilioTelephony:
             url=url,
             status_callback=status_callback,
             status_callback_event=["initiated", "ringing", "answered", "completed"],
-            timeout=self.settings.ring_timeout_s,
+            timeout=round(self.settings.ring_timeout_s),
             machine_detection="Enable",
             machine_detection_timeout=AMD_TIMEOUT_S,
         )

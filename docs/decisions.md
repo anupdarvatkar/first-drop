@@ -208,3 +208,33 @@ Template:
 - **Decision:** B. `identify_stop` calls `CaseManager.contact_recipient()` and reports "calling now" (or why it can't); `contact_recipient` is removed from the courier's tools. `courier.md` step 3 now says to tell the courier and wait; step 5 says to lead with "they didn't answer" when that's the outcome (author-approved prompt changes).
 - **Why:** "The policy engine decides; the LLM only converses": whether to phone the recipient follows from policy, so it shouldn't depend on the model. Saves a model round trip before the call starts.
 - **Consequences:** Deviation from the SPEC 8.2 tool list. After the change, S1–S4 completed end to end with real Gemini (`python -m app.sim --auto`).
+
+## D-019 — Machine detection: 5 s limit, `unknown` treated as a person
+- **Date:** 2026-12-24
+- **Phase:** 3
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** SPEC 5.2 asks for `machine_detection="Enable"` (synchronous). Twilio fetches `/twiml/recipient` only after detection finishes, and its default `MachineDetectionTimeout` is 30 s, so the recipient would hear silence after answering. When detection times out, `AnsweredBy` is `unknown`.
+- **Options considered:** A) Twilio defaults / B) `MachineDetectionTimeout=5`, `unknown` → connect / C) asynchronous detection (connect at once, hang up later if it was a machine)
+- **Decision:** B. `AMD_TIMEOUT_S = 5` in `app/telephony/calls.py`; only `machine_*` and `fax` answers get the voicemail. C stays an option if the delay is noticeable on real calls.
+- **Why:** Keeps the delay after "hello" short; a person who says nothing at first is still a person, and a wrongly connected voicemail ends by the leg timeout anyway.
+- **Consequences:** Some machines answered as `unknown` will reach the recipient agent; the leg timeout (`RECIPIENT_LEG_MAX_S`) applies. Check the delay on the Phase 3 real-phone runs.
+
+## D-020 — Ring timeout stops once Twilio reports the call answered
+- **Date:** 2026-12-24
+- **Phase:** 3
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** The `CaseManager` ring timeout (`RING_TIMEOUT_S`, 25 s) runs from dialling. With synchronous machine detection, a recipient who answers at 22 s is still "dialling" from our side until detection finishes, so the timeout could hang up on a person.
+- **Options considered:** A) mark the recipient connected on the `in-progress` status callback / B) a "picked up" flag that only stops the ring timeout
+- **Decision:** B. `/twilio/call-status` with `in-progress` calls `CaseManager.recipient_picked_up()`; the case stays `RECIPIENT_DIALING` until `/twiml/recipient` says it is a person.
+- **Why:** The courier is only told "they've picked up" for a person, not a voicemail. The courier wait cap (`MAX_COURIER_WAIT_S`) still bounds the wait.
+- **Consequences:** Small addition to the D-016 interface (`recipient_picked_up`), unused by the simulator channel.
+
+## D-021 — Prompts read once at startup
+- **Date:** 2026-12-24
+- **Phase:** 3
+- **Decided by:** Author, proposed by Claude Code
+- **Context:** `load_prompt()` read the prompt file from disk each time an agent was built, which on live calls happens inside the WebSocket handler (CLAUDE.md: no blocking I/O there).
+- **Options considered:** A) read per agent / B) cache with `lru_cache` and load both prompts in `create_app`
+- **Decision:** B, as SPEC 8.4 says ("loaded at startup").
+- **Why:** No file I/O in the call path.
+- **Consequences:** Editing a prompt needs a server restart (uvicorn `--reload` does this).

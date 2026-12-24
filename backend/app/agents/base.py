@@ -187,6 +187,20 @@ class Agent:
             self.history.pop()
             self._opening_len = min(self._opening_len, len(self.history))
 
+    def add_spoken(self, text: str) -> None:
+        """Record a line spoken to the caller without the model (template, fallback), so the
+        model knows it was said. Joins the previous reply if that was also spoken text."""
+        last = self.history[-1] if self.history else None
+        if (
+            last is not None
+            and last.role == "model"
+            and not any(p.function_call for p in last.parts or [])
+        ):
+            said = "".join(p.text or "" for p in last.parts or [])
+            self.history[-1] = _content("model", f"{said.rstrip()} {text}".strip())
+        else:
+            self.history.append(_content("model", text))
+
     def add_note(self, text: str) -> None:
         """Add a non-spoken user-side note (e.g. an [EVENT] line) without running a turn."""
         self.history.append(_content("user", text))

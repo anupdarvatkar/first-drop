@@ -57,10 +57,11 @@ class Settings(BaseSettings):
     allowed_outbound_numbers: str = ""
     dashboard_token: str = ""
     high_value_eur: int = 500
-    ring_timeout_s: int = 25
-    recipient_leg_max_s: int = 90
-    courier_wait_update_s: int = 10
-    max_courier_wait_s: int = 120
+    ring_timeout_s: float = 25
+    recipient_leg_max_s: float = 90
+    # Under 10 s so a progress line plus its playback keeps courier silence below 10 s.
+    courier_wait_update_s: float = 8
+    max_courier_wait_s: float = 120
     judge_calls_per_number_per_day: int = 3
     judge_calls_global_per_hour: int = 20
     judge_calls_global_per_day: int = 100

@@ -58,6 +58,11 @@ class CourierEvent(BaseModel):
     text: str
     data: dict[str, Any] = Field(default_factory=dict)
 
+    @property
+    def is_template(self) -> bool:
+        """Spoken as-is with no LLM call; superseded by any later event."""
+        return self.type in ("progress", "recipient_connected")
+
     def as_agent_note(self) -> str:
         """How the event is shown to the CourierAgent (SPEC 6: [EVENT] line)."""
         fields = " ".join(f"{k}={v}" for k, v in self.data.items())

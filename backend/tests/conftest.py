@@ -45,6 +45,8 @@ class FakeLLM:
         for piece in self.replies.pop(0):
             if piece is HANG:
                 await asyncio.sleep(60)
+            elif isinstance(piece, float):  # a pause mid-reply, in seconds
+                await asyncio.sleep(piece)
             elif isinstance(piece, types.Part):
                 await asyncio.sleep(0)
                 yield piece
